@@ -1497,6 +1497,41 @@ function check_property_file(){
 
     fi
 
+    # DBACLD-258765: For LWE deployments, exactly one of WATSONX_API_KEY or WATSONX_PASSWORD must be provided.
+    # Prevent the customer from proceeding if both are empty/unfilled when LWE is selected.
+    if [[ "${optional_component_cr_arr[@]}" =~ "workflow_assistant" || "${optional_component_cr_arr[@]}" =~ "workplace_assistant" ]]; then
+        local wfa_deployment_type
+        wfa_deployment_type="$(prop_tmp_property_file WFA_WATSONX_DEPLOYMENT_TYPE)"
+        wfa_deployment_type=$(sed -e 's/^"//' -e 's/"$//' <<<"$wfa_deployment_type")
+        wfa_deployment_type=$(echo "$wfa_deployment_type" | tr '[:lower:]' '[:upper:]')
+
+        if [[ "$wfa_deployment_type" == "LWE" ]]; then
+            local wfa_api_key wfa_password
+            wfa_api_key="$(prop_user_profile_property_file WFA.WATSONX_API_KEY)"
+            wfa_api_key=$(sed -e 's/^"//' -e 's/"$//' <<<"$wfa_api_key")
+            wfa_password="$(prop_user_profile_property_file WFA.WATSONX_PASSWORD)"
+            wfa_password=$(sed -e 's/^"//' -e 's/"$//' <<<"$wfa_password")
+
+            # Treat <Optional> and empty string as "not provided"
+            [[ "$wfa_api_key"  == "<Optional>" || "$wfa_api_key"  == "<Required>" ]] && wfa_api_key=""
+            [[ "$wfa_password" == "<Optional>" || "$wfa_password" == "<Required>" ]] && wfa_password=""
+
+            if [[ -z "$wfa_api_key" && -z "$wfa_password" ]]; then
+                fail "WFA LWE validation failed: Neither WFA.WATSONX_API_KEY nor WFA.WATSONX_PASSWORD is provided."
+                msg "For LWE deployments, exactly one credential must be set in \"${USER_PROFILE_PROPERTY_FILE}\":"
+                msg "  - To authenticate with an API key:  set WFA.WATSONX_API_KEY and leave WFA.WATSONX_PASSWORD as \"<Optional>\""
+                msg "  - To authenticate with a password:  set WFA.WATSONX_PASSWORD and leave WFA.WATSONX_API_KEY as \"<Optional>\""
+                error_value_tag=1
+            elif [[ -n "$wfa_api_key" && -n "$wfa_password" ]]; then
+                fail "WFA LWE validation failed: Both WFA.WATSONX_API_KEY and WFA.WATSONX_PASSWORD are set."
+                msg "For LWE deployments, provide only one credential in \"${USER_PROFILE_PROPERTY_FILE}\":"
+                msg "  - To authenticate with an API key:  set WFA.WATSONX_API_KEY and leave WFA.WATSONX_PASSWORD as \"<Optional>\""
+                msg "  - To authenticate with a password:  set WFA.WATSONX_PASSWORD and leave WFA.WATSONX_API_KEY as \"<Optional>\""
+                error_value_tag=1
+            fi
+        fi
+    fi
+
     if [[ "$error_value_tag" == "1" ]]; then
         exit 1
     fi
@@ -4949,8 +4984,14 @@ element_val.ORACLE_URL_WITHOUT_WALLET_DIRECTORY=\"(DESCRIPTION=(ADDRESS=(PROTOCO
             echo "WFA.WATSONX_USERNAME=\"<Required>\"" >> ${USER_PROFILE_PROPERTY_FILE}
             echo "" >> ${USER_PROFILE_PROPERTY_FILE}
 
-            echo "## WatsonX.ai LWE password" >> ${USER_PROFILE_PROPERTY_FILE}
-            echo "WFA.WATSONX_PASSWORD=\"<Required>\"" >> ${USER_PROFILE_PROPERTY_FILE}
+            echo "## WatsonX.ai LWE API key. Provide either WATSONX_API_KEY or WATSONX_PASSWORD, but not both." >> ${USER_PROFILE_PROPERTY_FILE}
+            echo "## If you authenticate with an API key, set WATSONX_API_KEY and leave WATSONX_PASSWORD as \"<Optional>\"." >> ${USER_PROFILE_PROPERTY_FILE}
+            echo "WFA.WATSONX_API_KEY=\"<Optional>\"" >> ${USER_PROFILE_PROPERTY_FILE}
+            echo "" >> ${USER_PROFILE_PROPERTY_FILE}
+
+            echo "## WatsonX.ai LWE password. Provide either WATSONX_PASSWORD or WATSONX_API_KEY, but not both." >> ${USER_PROFILE_PROPERTY_FILE}
+            echo "## If you authenticate with a password, set WATSONX_PASSWORD and leave WATSONX_API_KEY as \"<Optional>\"." >> ${USER_PROFILE_PROPERTY_FILE}
+            echo "WFA.WATSONX_PASSWORD=\"<Optional>\"" >> ${USER_PROFILE_PROPERTY_FILE}
             echo "" >> ${USER_PROFILE_PROPERTY_FILE}
 
             echo "## WatsonX.ai LWE version" >> ${USER_PROFILE_PROPERTY_FILE}
@@ -4975,7 +5016,7 @@ element_val.ORACLE_URL_WITHOUT_WALLET_DIRECTORY=\"(DESCRIPTION=(ADDRESS=(PROTOCO
         fi
         echo "" >> ${USER_PROFILE_PROPERTY_FILE}
 
-        echo "## Optional - The ID of the LLM model to use. Default set to meta-llama/llama-3-3-70b-instruct." >> ${USER_PROFILE_PROPERTY_FILE}
+        echo "## Optional - The ID of the LLM model to use. Default set to openai/gpt-oss-120b." >> ${USER_PROFILE_PROPERTY_FILE}
         echo "WFA.WATSONX_MODEL_ID=\"<Optional>\"" >> ${USER_PROFILE_PROPERTY_FILE}
         echo "" >> ${USER_PROFILE_PROPERTY_FILE}
 

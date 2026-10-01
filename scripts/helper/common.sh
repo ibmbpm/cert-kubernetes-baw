@@ -38,12 +38,12 @@ OLM_VERSION=v0.32.0
 #Licensing service related variables that required during the creation of subscription and the checks.
 # NEED TO BE UPDATED WHEN WE UPDATE THE VERSIONS
 LICENSING_SERVICE_CHANNEL=v4.2
-LICENSING_SERVICE_TARGET_VERSION="4.2.24"
+LICENSING_SERVICE_TARGET_VERSION="4.2.25"
 
 #Cert Manager related variables that required during the creation of subscription and the checks.
 # NEED TO BE UPDATED WHEN WE UPDATE THE VERSIONS
 CERT_MANAGER_CHANNEL=v4.2
-CERT_MANAGER_TARGET_VERSION="4.2.23"
+CERT_MANAGER_TARGET_VERSION="4.2.24"
 
 # CATALOG SOURCE file name
 CATALOG_SOURCE_FILENAME=${PARENT_DIR}/descriptors/op-olm/catalog_source.yaml
@@ -213,21 +213,20 @@ LDAP_SECRET_FILE=${SECRET_FILE_FOLDER}/ldap-bind-secret.yaml
 # Release/Patch version for CP4BA
 # CP4BA_RELEASE_BASE is for fetch content/foundation operator pod, only need to change for major release.
 CP4BA_RELEASE_BASE="26.0.0"
-BAW_PATCH_VERSION="IF002"
-BAW_PATCH_VERSION="IF002"
+BAW_PATCH_VERSION="IF003"
 #DBACLD-222678: This variable is used to specify the version that will skip EDB and Starter deployment option. It should be in the format of ${CP4BA_RELEASE_BASE}_${BAW_PATCH_VERSION}
 # For 26.0.0_GA we will remove the Starter option and EDB option.
 # From 26.0.0_IF002 onwards CNPG is supported, so skip_edb() returns 1 (false) and upgrade is allowed.
 VERSION_TO_SKIP_EDB="26.0.0_GA"
 # CP4BA_RELEASE_BASE_MAJOR_VERSION is used in certain checks where we used to hardcode to see if a upgrade is not ifix to ifix,change this only for major release
 CP4BA_RELEASE_BASE_MAJOR_VERSION="26.0"
-CP4BA_PATCH_VERSION="IF002"
+CP4BA_PATCH_VERSION="IF003"
 # CP4BA_CSV_VERSION is for checking CP4BA operator upgrade status, need to update for each IFIX
-CP4BA_CSV_VERSION="v26.0.2"
+CP4BA_CSV_VERSION="v26.0.3"
 # CP4BA_CHANNEL_VERSION is for switch CP4BA operator upgrade status, need to update for major release
 CP4BA_CHANNEL_VERSION="v26.0"
 # CS_OPERATOR_VERSION is for checking CPFS operator upgrade status, need to update for each IFIX
-CS_OPERATOR_VERSION="v4.19.2"
+CS_OPERATOR_VERSION="v4.19.3"
 # CS_CHANNEL_VERSION is for for CPFS script -c option, need to update for each IFIX
 CS_CHANNEL_VERSION="v4.19"
 # CS CHANNEL VERSION that is used in the KC
@@ -255,19 +254,19 @@ UMS_CONNECTION_POINT_STATIC_CR_LOCATION="${PARENT_DIR}/descriptors/patterns/baw-
 
 CS_CHANNEL_KC="4.x_cd"
 # CERT_LICENSE_OPERATOR_VERSION is for checking IBM cert-manager/licensing operator upgrade status, need to update for each IFIX
-CERT_LICENSE_OPERATOR_VERSION="v4.2.23"
+CERT_LICENSE_OPERATOR_VERSION="v4.2.25"
 # CERT_LICENSE_CHANNEL_VERSION is for for IBM cert-manager/licensing script -c option, need to update for each IFIX
 CERT_LICENSE_CHANNEL_VERSION="v4.2"
 # CS_CATALOG_VERSION is for CPFS script -s option, need to update for each IFIX
 CS_CATALOG_VERSION="ibm-cs-install-catalog-v4-19-0"
 # ZEN_OPERATOR_VERSION is for checking ZenService operator upgrade status, need to update for each IFIX
-ZEN_OPERATOR_VERSION="v6.10.5"
+ZEN_OPERATOR_VERSION="v6.10.7"
 # BTS_CHANNEL_VERSION is for for BTS, need to update for each IFIX
 BTS_CHANNEL_VERSION="v3.35"
-# BTS_CATALOG_VERSION is for BTS 3.35.13.
+# BTS_CATALOG_VERSION is for BTS 3.35.14.
 BTS_CATALOG_VERSION="ibm-bts-operator-catalog-v3-35"
 # REQUIREDVER_BTS is for checking bts operator upgrade status before run removal_iaf.sh, need to update for each IFIX
-REQUIREDVER_BTS="3.35.13"
+REQUIREDVER_BTS="3.35.14"
 # REQUIREDVER_POSTGRESQL is for checking postgresql operator upgrade status before run removal_iaf.sh, need to update for each IFIX
 REQUIREDVER_POSTGRESQL="1.28.4"
 # EVENTS_OPERATOR_VERSION is for checking IBM Events operator upgrade status, need to update for each IFIX
@@ -313,7 +312,7 @@ CNPG_CLUSTER_TEMPLATE="${PARENT_DIR}/descriptors/cnpg/cnpg-cluster-postgres-cp4b
 # CNPG operator subscription template and version
 CNPG_OPERATOR_SUBSCRIPTION_TEMPLATE="${PARENT_DIR}/descriptors/cnpg/cnpg-operator-subscription-template.yaml"
 CNPG_OPERATOR_CHANNEL="v28"
-CNPG_OPERATOR_CSV_VERSION="ibm-pg-operator.v28.4.0"
+CNPG_OPERATOR_CSV_VERSION="ibm-pg-operator.v28.4.3"
 
 # set CLI_CMD var
 # Prioritize kubectl for CNCF platforms (Tanzu/Rancher/GKE)
@@ -1282,7 +1281,7 @@ function update_repository_and_tags(){
         tag_path="$component_path.image.tag"
     fi
     repo_value=$(${YQ_CMD} r ${BAW_S_FC_CR} $repository_path || echo "")
-    updated_value=$(echo "$repo_value" | sed 's|cp.icr.io/cp|cp.stg.icr.io/cp|')
+    updated_value=$(echo "$repo_value" | sed 's|cp.icr.io/cp|preprod.icr.io/cp|')
     ${YQ_CMD} w -i "$BAW_PATTERN_FILE_TMP" "$repository_path" "\"$updated_value\""
     ${YQ_CMD} w -i ${BAW_PATTERN_FILE_TMP} "$tag_path" "\"$CURRENT_SPRINT_TAG\""
 
@@ -1630,7 +1629,7 @@ function patch_ums_subscription() {
 #
 # Registry lookup order inside the dockerconfigjson:
 #   1. cp.icr.io
-#   2. cp.stg.icr.io
+#   2. preprod.icr.io
 #
 # The function reads the registry "auth" field, decodes it from base64,
 # and extracts the password/token portion from the "username:password" value.
@@ -1689,14 +1688,14 @@ function get_entitlement_key_from_secret() {
     # Step 4: Try cp.icr.io first by reading the auth field.
     auth_value=$(printf '%s' "$dockerconfigjson" | "${YQ_CMD}" read - 'auths."cp.icr.io".auth')
 
-    # Step 5: If cp.icr.io is not present, try cp.stg.icr.io.
+    # Step 5: If cp.icr.io is not present, try preprod.icr.io.
     if [[ -z "$auth_value" ]] || [[ "$auth_value" == "null" ]]; then
-        auth_value=$(printf '%s' "$dockerconfigjson" | "${YQ_CMD}" read - 'auths."cp.stg.icr.io".auth')
+        auth_value=$(printf '%s' "$dockerconfigjson" | "${YQ_CMD}" read - 'auths."preprod.icr.io".auth')
     fi
 
     # Step 6: If both registry auth entries are missing, handle it the same as empty password.
     if [[ -z "$auth_value" ]] || [[ "$auth_value" == "null" ]]; then
-        error "Failed to extract password from dockerconfigjson (tried cp.icr.io and cp.stg.icr.io)"
+        error "Failed to extract password from dockerconfigjson (tried cp.icr.io and preprod.icr.io)"
         return 1
     fi
 

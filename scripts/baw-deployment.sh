@@ -29,7 +29,7 @@ function show_help() {
     echo "  -i  Optional: Operator image name, by default it is cp.icr.io/cp/cp4a/icp4a-operator:$CP4BA_RELEASE_BASE"
     echo "  -p  Optional: Pull secret to use to connect to the registry, by default it is ibm-entitlement-key"
     echo "  --ingress  Only for Other type of platform (not OCP or ROKS): Platform type for which the ingress templates are created. Possible options are rancher, tanzu, gke, eks and aks"
-    echo "  --platform Only for generateGatewayAPITemplate mode: Platform type for which the Gateway API templates are created. Possible options are aks, gke, and rancher"
+    echo "  --platform Only for generateGatewayAPITemplate mode: Platform type for which the Gateway API templates are created. Possible options are aks, gke and rancher"
     echo "  --enable-private-catalog Optional: Set this flag to let the script to switch CatalogSource from global to namespace scoped. Default is in openshift-marketplace namespace"
     echo "  ${YELLOW_TEXT}* Running the script to create a custom resource file for new BAW deployment:${RESET_TEXT}"
     echo "      - STEP 1: Run the script with \"-n <BAW_NAMESPACE>\"."
@@ -155,14 +155,14 @@ function parse_arguments() {
         --platform)
             shift
             if [ -z $1 ]; then
-                echo "Invalid option: --platform flag requires an argument (aks/gke/eks)"
+                echo "Invalid option: --platform flag requires an argument (aks/gke/rancher/eks)"
                 exit 1
             fi
             GATEWAY_API_PLATFORM=$1
-            if [[ $GATEWAY_API_PLATFORM == "aks" || $GATEWAY_API_PLATFORM == "gke" || $GATEWAY_API_PLATFORM == "eks" || $GATEWAY_API_PLATFORM == "rancher" || $GATEWAY_API_PLATFORM == "rke2" ]]; then
+            if [[ $GATEWAY_API_PLATFORM == "aks" || $GATEWAY_API_PLATFORM == "gke" || $GATEWAY_API_PLATFORM == "eks" || $GATEWAY_API_PLATFORM == "rancher" ]]; then
                 echo -n
             else
-                msg "Provide a valid argument for --platform: [aks], [gke], [eks] or [rancher]"
+                msg "Provide a valid argument for --platform: [aks], [gke], [rancher] or [eks]"
                 exit -1
             fi
             ;;
@@ -213,7 +213,7 @@ DOCKER_REG_USER=""
 
 if [[ "$SCRIPT_MODE" == "baw-dev" || "$SCRIPT_MODE" == "dev" || "$SCRIPT_MODE" == "review" ]] # During dev, OLM uses stage image repo
 then
-    DOCKER_REG_SERVER="cp.stg.icr.io"
+    DOCKER_REG_SERVER="preprod.icr.io"
     if [[ -z $2 ]]; then
         IMAGE_TAG_DEV="${CP4BA_RELEASE_BASE}"
     else
@@ -3545,7 +3545,7 @@ function get_entitlement_registry(){
             use_entitlement="yes"
             if [[ "$SCRIPT_MODE" == "dev" || "$SCRIPT_MODE" == "review" || "$SCRIPT_MODE" == "OLM" ]]
             then
-                DOCKER_REG_SERVER="cp.stg.icr.io"
+                DOCKER_REG_SERVER="preprod.icr.io"
             else
                 DOCKER_REG_SERVER="cp.icr.io"
             fi
@@ -8541,6 +8541,11 @@ function apply_pattern_cr(){
         ${SED_COMMAND} "s|sc_cncf_platform:.*|sc_cncf_platform: \"$OTHER_PLATFORM_TYPE\"|g" ${CP4A_PATTERN_FILE_TMP}
     fi
 
+    # Set sc_ingress_type to loadbalancer for non-OCP platforms (rancher, gke, eks, aks, etc.)
+    if [[ "$PLATFORM_SELECTED" != "OCP" && "$PLATFORM_SELECTED" != "ROKS" ]]; then
+        ${SED_COMMAND} "s|sc_ingress_type:.*|sc_ingress_type: loadbalancer|g" ${CP4A_PATTERN_FILE_TMP}
+    fi
+
     # Set sc_deployment_type
     case "${DEPLOYMENT_TYPE}" in
     #starter*|Starter*)
@@ -8929,72 +8934,72 @@ function apply_pattern_cr(){
         info "Dev mode detected with BAI enabled - configuring BAI with staging images"
         
         # Add keytool_init_container to shared_configuration.images
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.shared_configuration.images.keytool_init_container.repository "cp.stg.icr.io/cp/cp4a/bai/dba-keytool-initcontainer"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.shared_configuration.images.keytool_init_container.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.shared_configuration.images.keytool_init_container.repository "preprod.icr.io/cp/cp4a/bai/dba-keytool-initcontainer"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.shared_configuration.images.keytool_init_container.tag "26.0.0-IF003"
         
         # Configure bai_configuration section
         # Use CONTENT admin user for BAI
         tmp_bai_admin_user="$(prop_user_profile_property_file CONTENT_INITIALIZATION.LDAP_ADMIN_USER_NAME)"
         tmp_bai_admin_user=$(sed -e 's/^"//' -e 's/"$//' <<<"$tmp_bai_admin_user")
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.admin_user "\"$tmp_bai_admin_user\""
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.image_credentials.registry "cp.stg.icr.io/cp/cp4a"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.image_credentials.registry "preprod.icr.io/cp/cp4a"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.image_pull_policy "IfNotPresent"
         
         # BPMN configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.install "true"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.parallelism "2"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "cp.stg.icr.io/cp/cp4a/bai/bai-bpmn"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "preprod.icr.io/cp/cp4a/bai/bai-bpmn"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF003"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.force_elasticsearch_timeseries "true"
         
         # ICM configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.install "true"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.parallelism "2"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "cp.stg.icr.io/cp/cp4a/bai/bai-icm"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "preprod.icr.io/cp/cp4a/bai/bai-icm"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF003"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.icm.force_elasticsearch_timeseries "true"
         
         # Content configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.install "true"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.parallelism "2"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "cp.stg.icr.io/cp/cp4a/bai/bai-flink"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "preprod.icr.io/cp/cp4a/bai/bai-flink"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF003"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.force_elasticsearch_timeseries "true"
         
         
         # Navigator configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.install "true"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.parallelism "2"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.image.repository "cp.stg.icr.io/cp/cp4a/bai/bai-flink"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.image.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.image.repository "preprod.icr.io/cp/cp4a/bai/bai-flink"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.image.tag "26.0.0-IF003"
         
         # Application setup configuration
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.application_setup.image.repository "cp.stg.icr.io/cp/cp4a/bai/insights-engine-application-setup"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.application_setup.image.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.application_setup.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-application-setup"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.application_setup.image.tag "26.0.0-IF003"
         
         # Setup configuration
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.setup.image.repository "cp.stg.icr.io/cp/cp4a/bai/bai-setup"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.setup.image.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.setup.image.repository "preprod.icr.io/cp/cp4a/bai/bai-setup"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.setup.image.tag "26.0.0-IF003"
         
         # Management configuration
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.image.repository "cp.stg.icr.io/cp/cp4a/bai/insights-engine-management"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.image.tag "26.0.0-IF002"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.backend.image.repository "cp.stg.icr.io/cp/cp4a/bai/insights-engine-management-backend"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.backend.image.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-management"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.image.tag "26.0.0-IF003"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.backend.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-management-backend"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.backend.image.tag "26.0.0-IF003"
         
         # Init image configuration
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.init_image.image.repository "cp.stg.icr.io/cp/cp4a/bai/bai-init"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.init_image.image.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.init_image.image.repository "preprod.icr.io/cp/cp4a/bai/bai-init"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.init_image.image.tag "26.0.0-IF003"
         
         # Init image configuration
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.keytool_init_container.image.repository "cp.stg.icr.io/cp/cp4a/bai/dba-keytool-initcontainer"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.keytool_init_container.image.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.keytool_init_container.image.repository "preprod.icr.io/cp/cp4a/bai/dba-keytool-initcontainer"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.keytool_init_container.image.tag "26.0.0-IF003"
         
         # Business Performance Center configuration
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.business_performance_center.image.repository "cp.stg.icr.io/cp/cp4a/bai/insights-engine-cockpit"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.business_performance_center.image.tag "26.0.0-IF002"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.business_performance_center.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-cockpit"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.business_performance_center.image.tag "26.0.0-IF003"
         
-        success "BAI dev configuration added with staging images (cp.stg.icr.io)"
+        success "BAI dev configuration added with staging images (preprod.icr.io)"
     fi
     # Add business_event configuration when dev mode is enabled and BAI is selected
     if [[ "$SCRIPT_MODE" == "dev" && " ${OPT_COMPONENTS_CR_SELECTED[@]} " =~ "bai" ]]; then
@@ -9765,10 +9770,10 @@ function cncf_install(){
   echo "Using the operator image name: $IMAGEREGISTRY"
   sed -e "s|image: .*|image: \"$IMAGEREGISTRY\" |g" ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
   elif [[ "$SCRIPT_MODE" == "dev" || "$SCRIPT_MODE" == "review" ]]; then
-  # In dev/review mode rewrite icr.io/cpopen/<image>@sha256:<digest> → cp.stg.icr.io/cp/<image>:<IMAGE_TAG_DEV>
+  # In dev/review mode rewrite icr.io/cpopen/<image>@sha256:<digest> → preprod.icr.io/cp/<image>:<IMAGE_TAG_DEV>
   # The @sha256 digest in operator.yaml is prod-only and does not exist in the staging registry.
   # Strip any existing tag or digest suffix and replace with IMAGE_TAG_DEV.
-  sed -e "s|icr\.io/cpopen/\([^@: ]*\)[^[:space:]]*|cp.stg.icr.io/cp/\1:${IMAGE_TAG_DEV}|g" ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
+  sed -e "s|icr\.io/cpopen/\([^@: ]*\)[^[:space:]]*|preprod.icr.io/cp/\1:${IMAGE_TAG_DEV}|g" ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
   fi
 
   # Change the pullSecrets if needed
@@ -10201,7 +10206,7 @@ fi
 
 # IF the GATEWAY_API_PLATFORM variable is set that means the user has used --platform flag and wants to generate Gateway API template files
 if [ "$RUNTIME_MODE" == "generateGatewayAPITemplate" ]; then
-    if [[ ($GATEWAY_API_PLATFORM != "aks" && $GATEWAY_API_PLATFORM != "gke" && $GATEWAY_API_PLATFORM != "rancher" && $GATEWAY_API_PLATFORM != "rke2") ]]; then
+    if [[ ($GATEWAY_API_PLATFORM != "aks" && $GATEWAY_API_PLATFORM != "gke" && $GATEWAY_API_PLATFORM != "rancher") ]]; then
         echo -e "\x1B[1;31mPlease provide a valid value for \"--platform [aks|gke|rancher]\" option.\n\x1B[0m"
         echo -e "\x1B[1;33mNote: For EKS, use -m generateIngress --ingress eks instead.\x1B[0m"
         exit 1
@@ -10256,7 +10261,7 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
 
     #DBACLD-222678: Check to see if we allow upgrade when EDB is used.
     # We only allow upgrade when there's no EDB is installed (is_edb_detected) and EDB is allowed (skip_edb = 1)
-    # When 26.0.0-IF002 release where CNPG is supported, the skip_edb would return 1, then this condition would return false and allow the upgrade to proceed even when EDB is detected.
+    # When 26.0.0-IF003 release where CNPG is supported, the skip_edb would return 1, then this condition would return false and allow the upgrade to proceed even when EDB is detected.
     if is_edb_detected $TARGET_PROJECT_NAME && skip_edb ; then
         info "Upgrade is not supported on ${VERSION_TO_SKIP_EDB} since EDB is being used. Upgrade with EDB will be supported in the upcoming iFix and next release "
         exit 1
@@ -10976,7 +10981,8 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
 
                 patch_catalog "ibm-cp4a-operator-catalog" $TEMP_CATALOG_PROJECT_NAME
                 patch_catalog "ibm-content-cortex-operator-catalog" $TEMP_CATALOG_PROJECT_NAME
-                patch_catalog "ibm-redis-cp-operator-catalog" $TEMP_CATALOG_PROJECT_NAME
+                # ibm-redis-cp-operator-catalog is served from the production registry (icr.io/cpopen)
+                # and must not be redirected to preprod.icr.io — skip the staging patch (DBACLD-260463)
 
                 sleep 10
                 patch_failed_operator_pods $CP4BA_OPERATOR_NS
@@ -10986,7 +10992,7 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
             for ((retry=0;retry<=${maxRetry};retry++)); do
                 cp4a_catalog_pod_name=$(${CLI_CMD} get pod -l=olm.catalogSource=ibm-cp4a-operator-catalog -n $TEMP_CATALOG_PROJECT_NAME -o 'custom-columns=NAME:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[0].ready,DELETED:.metadata.deletionTimestamp' --no-headers | grep 'Running' | grep 'true' | grep '<none>' | head -1 | awk '{print $1}')
                 fncm_catalog_pod_name=$(${CLI_CMD} get pod -l=olm.catalogSource=ibm-content-cortex-operator-catalog -n $TEMP_CATALOG_PROJECT_NAME -o 'custom-columns=NAME:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[0].ready,DELETED:.metadata.deletionTimestamp' --no-headers | grep 'Running' | grep 'true' | grep '<none>' | head -1 | awk '{print $1}')
-                # DBACLD-216925: Skip EDB catalog check for 26.0.0 GA, will be restored in 26.0.0-IF002 or later
+                # DBACLD-216925: Skip EDB catalog check for 26.0.0 GA, will be restored in 26.0.0-IF003 or later
                 if ! skip_edb; then
                     postgresql_catalog_pod_name=$(${CLI_CMD} get pod -l=olm.catalogSource=ibm-pg-operator-catalog -n $TEMP_CATALOG_PROJECT_NAME -o 'custom-columns=NAME:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[0].ready,DELETED:.metadata.deletionTimestamp' --no-headers | grep 'Running' | grep 'true' | grep '<none>' | head -1 | awk '{print $1}')
                 fi
@@ -11103,15 +11109,6 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
         cloud_native_postgresql_ready="Yes"
         READY_FOR_DIRECT_UPGRADE="Yes"
         info "Prerequisite for upgrade passed, continue..."
-
-        # In dev mode, watch for operator pods landing in ImagePullBackOff and
-        # patch their CSVs to use cp.stg.icr.io images.  A one-shot call here
-        # fires too early (OLM hasn't created the new pods yet), so we use the
-        # retry wrapper which polls until the namespace is stable.
-        if [[ "$SCRIPT_MODE" == "dev" ]]; then
-            source $BAW_CNCF_FOLDER/baw-utils.sh
-            wait_and_patch_operator_pods $CP4BA_OPERATOR_NS
-        fi
 
         # # Sourcing the message.sh to use the displayUpgradeOperatorMessage
         source ${CUR_DIR}/helper/messages.sh $COMMON_SERVICES_SCRIPT_FOLDER
@@ -11295,14 +11292,14 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
             _cpfs_patched=$(${CLI_CMD} get operandconfig common-service -n "$cpfs_services_ns" -o yaml | \
               ${YQ_CMD} d - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageCatalogRef' | \
               ${YQ_CMD} w - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageName' \
-                'icr.io/cpopen/ibm-pg/ibm-pg-16:16.14-v28.4.0@sha256:cd1fd631b3e20141cbd462cdd713bee9e2b062472b674fd20ee4c64f923c5cbf')
+                'icr.io/cpopen/ibm-pg/ibm-pg-16:16.15-v28.4.3@sha256:4b542c57be3e3809fedebb940510191578e0935cc1e268c79f556d8183da860e')
             if echo "$_cpfs_patched" | grep -q 'apiVersion:'; then
                 echo "$_cpfs_patched" | ${CLI_CMD} apply -f - >/dev/null 2>&1
                 if [[ $? -eq 0 ]]; then
                     success "Successfully applied CPFS 4.19.2 workaround to operandConfig 'common-service' in namespace \"$cpfs_services_ns\""
                 else
                     warning "Failed to patch operandConfig 'common-service' in namespace \"$cpfs_services_ns\" — apply the following command manually:"
-                    echo "  ${CLI_CMD} get operandconfig common-service -n $cpfs_services_ns -o yaml | ${YQ_CMD} d - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageCatalogRef' | ${YQ_CMD} w - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageName' 'icr.io/cpopen/ibm-pg/ibm-pg-16:16.14-v28.4.0@sha256:cd1fd631b3e20141cbd462cdd713bee9e2b062472b674fd20ee4c64f923c5cbf' | ${CLI_CMD} apply -f -"
+                    echo "  ${CLI_CMD} get operandconfig common-service -n $cpfs_services_ns -o yaml | ${YQ_CMD} d - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageCatalogRef' | ${YQ_CMD} w - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageName' 'icr.io/cpopen/ibm-pg/ibm-pg-16:16.15-v28.4.3@sha256:4b542c57be3e3809fedebb940510191578e0935cc1e268c79f556d8183da860e' | ${CLI_CMD} apply -f -"
                 fi
             else
                 warning "Could not read operandConfig 'common-service' from namespace \"$cpfs_services_ns\" — skipping CPFS 4.19.2 workaround."
@@ -11312,9 +11309,15 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
         fi
         ################## End - Apply CPFS 4.19.2 operandConfig WORKAROUND ####################
 
+        # In dev mode, after catalogs and CPFS are ready OLM will spawn new operator
+        # pods that land in Init:ImagePullBackOff because they pull from icr.io/cpopen.
+        # Watch and patch them until stable before proceeding with the subscription
+        # upgrade checks.  Called ONCE here — after setup_tenant.sh has completed —
+        # so CPFS-owned pods that were recreated during setup_tenant are also covered.
+        # Pass 600 s timeout to match the v25.0.0 behaviour (DBACLD-baw-26-ordering).
         if [[ "$SCRIPT_MODE" == "dev" ]]; then
             source $BAW_CNCF_FOLDER/baw-utils.sh
-            wait_and_patch_operator_pods $CP4BA_OPERATOR_NS
+            wait_and_patch_operator_pods $CP4BA_OPERATOR_NS 600
         fi
 
         # Check IBM Cloud Pak foundational services Operator $CS_OPERATOR_VERSION
@@ -12028,6 +12031,18 @@ if [ "$RUNTIME_MODE" == "upgradeDeployment" ]; then
     echo "  # ${CLI_CMD} get zenService ${_zen_svc_name} --no-headers --ignore-not-found -n $CP4BA_SERVICES_NS -o jsonpath='{.status.zenStatus}'"
     echo "  # ${CLI_CMD} get zenService ${_zen_svc_name} --no-headers --ignore-not-found -n $CP4BA_SERVICES_NS -o jsonpath='{.status.progress}'"
 
+    # Non-OCP note: Ingress to Gateway API migration
+    _upgrade_deploy_platform=$(${CLI_CMD} get $top_level_cr_kind $top_level_cr_name --no-headers --ignore-not-found -n $CP4BA_SERVICES_NS -o yaml 2>/dev/null | grep sc_deployment_platform | tail -1 | awk -F': ' '{print $2}' | tr -d '"')
+    if [[ "$_upgrade_deploy_platform" != "OCP" && "$_upgrade_deploy_platform" != "ROKS" && -n "$_upgrade_deploy_platform" ]]; then
+        printf "\n"
+        echo "${YELLOW_TEXT}[NOTE - Non-OCP Platform]:${RESET_TEXT}"
+        echo "${YELLOW_TEXT}  If you are migrating from NGINX Ingress to Gateway API, ensure the ICP4ACluster CR has:${RESET_TEXT}"
+        echo "${YELLOW_TEXT}    sc_ingress_type: loadbalancer${RESET_TEXT}"
+        echo "${YELLOW_TEXT}  This ensures Kafka is deployed as a LoadBalancer service.${RESET_TEXT}"
+        echo "${YELLOW_TEXT}  After the upgrade, delete the existing Ingress resources and generate the Gateway API templates:${RESET_TEXT}"
+        echo "    ${GREEN_TEXT}${CUR_DIR}/baw-deployment.sh -m generateGatewayAPITemplate -n $CP4BA_SERVICES_NS --platform <rancher|aks|gke>${RESET_TEXT}"
+    fi
+
 fi
 ### End of running with -m upgradeDeployment mode.
 
@@ -12172,14 +12187,14 @@ if [[ "$RUNTIME_MODE" == "upgradeDeploymentStatus" ]]; then
         _cpfs_patched=$(${CLI_CMD} get operandconfig common-service -n "$cpfs_services_ns" -o yaml | \
           ${YQ_CMD} d - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageCatalogRef' | \
           ${YQ_CMD} w - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageName' \
-            'icr.io/cpopen/ibm-pg/ibm-pg-16:16.14-v28.4.0@sha256:cd1fd631b3e20141cbd462cdd713bee9e2b062472b674fd20ee4c64f923c5cbf')
+            'icr.io/cpopen/ibm-pg/ibm-pg-16:16.15-v28.4.3@sha256:4b542c57be3e3809fedebb940510191578e0935cc1e268c79f556d8183da860e')
         if echo "$_cpfs_patched" | grep -q 'apiVersion:'; then
             echo "$_cpfs_patched" | ${CLI_CMD} apply -f - >/dev/null 2>&1
             if [[ $? -eq 0 ]]; then
                 success "Successfully applied CPFS 4.19.2 workaround to operandConfig 'common-service' in namespace \"$cpfs_services_ns\""
             else
                 warning "Failed to patch operandConfig 'common-service' in namespace \"$cpfs_services_ns\" — apply the following command manually:"
-                echo "  ${CLI_CMD} get operandconfig common-service -n $cpfs_services_ns -o yaml | ${YQ_CMD} d - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageCatalogRef' | ${YQ_CMD} w - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageName' 'icr.io/cpopen/ibm-pg/ibm-pg-16:16.14-v28.4.0@sha256:cd1fd631b3e20141cbd462cdd713bee9e2b062472b674fd20ee4c64f923c5cbf' | ${CLI_CMD} apply -f -"
+                echo "  ${CLI_CMD} get operandconfig common-service -n $cpfs_services_ns -o yaml | ${YQ_CMD} d - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageCatalogRef' | ${YQ_CMD} w - 'spec.services.(name==common-service-cnpg).resources.(name==common-service-db).data.spec.imageName' 'icr.io/cpopen/ibm-pg/ibm-pg-16:16.15-v28.4.3@sha256:4b542c57be3e3809fedebb940510191578e0935cc1e268c79f556d8183da860e' | ${CLI_CMD} apply -f -"
             fi
         else
             warning "Could not read operandConfig 'common-service' from namespace \"$cpfs_services_ns\" — skipping CPFS 4.19.2 workaround."
@@ -12347,10 +12362,10 @@ if [[ "$RUNTIME_MODE" == "upgradeDeploymentStatus" ]]; then
         if check_if_all_components_are_ready; then
             all_components_ready=true
             printf "\n"
-            success "All components are in 'Done' status which means that all CP4BA components have been upgraded successfully!"
+            success "All components are in 'Done' status which means that all BAW components have been upgraded successfully!"
             printf "\n"
             echo "======================================================================================================="
-            success "${GREEN_TEXT}The upgrade to CP4BA $CP4BA_RELEASE_BASE $CP4BA_PATCH_VERSION is complete.${RESET_TEXT}"
+            success "${GREEN_TEXT}The upgrade to BAW $CP4BA_RELEASE_BASE $BAW_PATCH_VERSION is complete.${RESET_TEXT}"
             echo "======================================================================================================="
             printf "\n"
             

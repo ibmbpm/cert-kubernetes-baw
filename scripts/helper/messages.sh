@@ -72,6 +72,18 @@ function next_steps_for_major_upgrade_after_upgrade_operator_mode() {
   echo "    ${RED_TEXT}[ATTENTION]: ${RESET_TEXT}${YELLOW_TEXT}When you run the [upgradeDeployment] mode of the baw-deployment.sh script, the updated custom resource (CR) must be manually applied that all required additional actions can be completed before the upgrade process begins. Refer to the Knowledge Center: \"Updating the custom resource for each capability in your deployment\" topic to complete the REQUIRED steps for the installed pattern(s).${RESET_TEXT}"
   step_num=$((step_num + 1))
   echo "  - STEP ${step_num} ${RED_TEXT}(Required)${RESET_TEXT}: You can run ${GREEN_TEXT}\"${cur_dir}/baw-deployment.sh -m upgradeDeploymentStatus -n $namespace\"${RESET_TEXT} to check whether the upgrade of the BAW deployment was successful."
+
+  # Non-OCP note: Ingress to Gateway API migration
+  if [[ "$PLATFORM_SELECTED" != "OCP" && "$PLATFORM_SELECTED" != "ROKS" ]]; then
+    printf "\n"
+    echo "${YELLOW_TEXT}[NOTE - Non-OCP Platform]:${RESET_TEXT}"
+    echo "${YELLOW_TEXT}  If you are migrating from NGINX Ingress to Gateway API, set the following field in the ICP4ACluster CR before running [upgradeDeployment]:${RESET_TEXT}"
+    echo "${YELLOW_TEXT}    sc_ingress_type: loadbalancer${RESET_TEXT}"
+    echo "${YELLOW_TEXT}  This ensures Kafka is deployed as a LoadBalancer service.${RESET_TEXT}"
+    echo "${YELLOW_TEXT}  After the upgrade, delete the existing Ingress resources and generate the Gateway API templates:${RESET_TEXT}"
+    echo "    ${GREEN_TEXT}${cur_dir}/baw-deployment.sh -m generateGatewayAPITemplate -n $namespace --platform <rancher|aks|gke>${RESET_TEXT}"
+  fi
+
   printf "\n"
 }
 

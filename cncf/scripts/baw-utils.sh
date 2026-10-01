@@ -143,16 +143,20 @@ function create_all_catalog_sources(){
             ${YQ_CMD} w -i "$catalog_source_file_name" -d "$((doc_index - 1))" "metadata.namespace" "$baw_namespace"
         fi
 
-        # For dev mode the image for the catalog source has to be in cp.stg.icr.io and a secrets field has to be added
+        # For dev mode the image for the catalog source has to be in preprod.icr.io and a secrets field has to be added
         if [[ "$dev" == true ]]; then
+            # ibm-pg-operator-catalog is pinned to a specific SHA digest and must never be patched to staging
+            if [[ "$name" == "ibm-pg-operator-catalog" ]]; then
+                continue
+            fi
             # temporarily adding ibm-zen-operator-catalog-6-10-0 because as of March 13th 2025 zen has not GAed
-            if [[ "$name" == "ibm-cp4a-operator-catalog" || "$name" == "ibm-content-cortex-operator-catalog"  || "$name" == "ibm-zen-operator-catalog-6-10-0" || "$name" == "cloud-native-postgresql-catalog" || "$name" == "ibm-cp-automation-catalog" || "$name" == "ibm-redis-cp-operator-catalog" ]]; then
+            if [[ "$name" == "ibm-cp4a-operator-catalog" || "$name" == "ibm-content-cortex-operator-catalog"  || "$name" == "ibm-zen-operator-catalog-6-10-0" || "$name" == "cloud-native-postgresql-catalog" ]]; then
                 # Extract the current image value
                 current_image=$(${YQ_CMD} r -d "$((doc_index - 1))" "$catalog_source_file_name" 'spec.image')
 
                 if [[ -n "$current_image" && "$current_image" == icr.io/cpopen/* ]]; then
                     # Modify the repository path
-                    updated_image=${current_image/icr.io\/cpopen\//cp.stg.icr.io\/cp/}
+                    updated_image=${current_image/icr.io\/cpopen\//preprod.icr.io\/cpopen/}
 
                     # Update the image field in the YAML
                     ${YQ_CMD} w -i "$catalog_source_file_name" -d "$((doc_index - 1))" "spec.image" "$updated_image"
@@ -293,9 +297,14 @@ function wait_and_patch_operator_pods() {
 
     info "[dev] Watching for operator pods in ImagePullBackOff in project \"$ns\" (timeout ${max_wait}s)..."
     while (( elapsed < max_wait )); do
+        # Match only pods whose deployment name ends in "operator", identified by
+        # requiring at least one digit in each of the two trailing hash segments
+        # (Kubernetes ReplicaSet/pod hashes always contain digits).  This correctly
+        # excludes non-operator pods like ibm-fncm-operator-catalog-zk86h or
+        # opensearch-snapshot-repo-9qqs5 which would otherwise cause an infinite loop.
         failing=$(kubectl get pods -n "$ns" --no-headers 2>/dev/null \
             | awk 'index($3,"ImagePullBackOff") || index($3,"ErrImagePull") {print $1}' \
-            | grep -E 'operator-[a-z0-9]+-[a-z0-9]+$' || true)
+            | grep -E '^[a-z0-9-]+-operator-[a-z0-9]*[0-9][a-z0-9]*-[a-z0-9]*[0-9][a-z0-9]*$' || true)
 
         if [[ -z "$failing" ]]; then
             (( stable++ ))
@@ -316,7 +325,7 @@ function wait_and_patch_operator_pods() {
     warning "[dev] wait_and_patch_operator_pods timed out after ${max_wait}s; some pods may still need manual patching."
 }
 
-# Function that patches the csv with the cp.stg.icr.io image
+# Function that patches the csv with the preprod.icr.io image
 # THIS FUNCTION IS ONLY USED FOR DEV MODE
 function patch_csv() {
     local csv_prefix=$1
@@ -369,34 +378,42 @@ function patch_csv() {
         exit 1
     fi
 
-    # Transform the image path based on runtime mode
+    # Transform the image path based on runtime mode.
+    #
+    # IMPORTANT: OLM bundles pin images with SHA digests.  The source image can
+    # come from several registries depending on the environment:
+    #   icr.io/cpopen/...@sha256:...         — production / standard catalog
+    #   cp.stg.icr.io/cp/...@sha256:...      — staging entitlement registry
+    # Simply swapping the registry prefix keeps the SHA digest, which does NOT
+    # exist on preprod.icr.io and causes immediate NotFound / ImagePullBackOff.
+    # We strip the entire registry path AND the digest, keeping only the bare
+    # operator image name, then rebuild with the explicit version tag on preprod.
+    # This makes the transform registry-agnostic: it works regardless of whether
+    # the source image came from icr.io/cpopen or cp.stg.icr.io/cp.
+    operator_name=$(echo "$image" | sed -E 's|.*/([^/:@]+)[@:].*|\1|')
     if [[ "$RUNTIME_MODE" == "latest" ]]; then
-        # For latest mode: Only transform specific BAW operators with :latest tag
-        # icp4a-operator uses icr.io/cp4ba-operate/operators
-        # workflow-ps-operator, workflow-runtime-operator, pfs-operator use icr.io/cp4ba-baw
+        # For latest mode: BAW-family operators use icr.io/cp4ba-baw; icp4a-operator
+        # uses icr.io/cp4ba-operate/operators; everything else uses preprod with version tag.
         if [[ "$csv_prefix" == "ibm-cp4a-operator" ]]; then
-            # Extract the operator name from the image
-            operator_name=$(echo "$image" | sed -E 's|.*/([^/:@]+)[@:].*|\1|')
             updated_image="icr.io/cp4ba-operate/operators/${operator_name}:latest"
         elif [[ "$csv_prefix" == "ibm-cp4a-wfps-operator" || "$csv_prefix" == "ibm-pfs-operator" || "$csv_prefix" == "ibm-workflow-operator" ]]; then
-            # Extract the operator name from the image
-            operator_name=$(echo "$image" | sed -E 's|.*/([^/:@]+)[@:].*|\1|')
             updated_image="icr.io/cp4ba-baw/${operator_name}:latest"
         else
-            # For other operators in latest mode (including content-operator, odm-operator, etc.),
-            # transform to staging registry same as dev mode
-            updated_image=$(echo "$image" | sed -E 's|^icr.io/cpopen/|cp.stg.icr.io/cp/|')
+            updated_image="preprod.icr.io/cpopen/${operator_name}:${CP4BA_RELEASE_BASE}-${CP4BA_PATCH_VERSION}"
         fi
     else
-        # For dev mode: transform to cp.stg.icr.io/cp/
-        updated_image=$(echo "$image" | sed -E 's|^icr.io/cpopen/|cp.stg.icr.io/cp/|')
+        # For dev mode: replace known source registries with preprod.icr.io/cpopen.
+        # Only images from the three known production/staging registries are patched;
+        # anything else is left unchanged.
+        #   icr.io/cpopen/foo@sha256:...       → preprod.icr.io/cpopen/foo:<version>
+        #   cp.stg.icr.io/cp/foo@sha256:...    → preprod.icr.io/cpopen/foo:<version>
+        #   cp.icr.io/cp/foo@sha256:...        → preprod.icr.io/cpopen/foo:<version>
+        if [[ "$image" == icr.io/cpopen/* || "$image" == cp.stg.icr.io/cp/* || "$image" == cp.icr.io/cp/* ]]; then
+            updated_image="preprod.icr.io/cpopen/${operator_name}:${CP4BA_RELEASE_BASE}-${CP4BA_PATCH_VERSION}"
+        else
+            updated_image="$image"
+        fi
     fi
-    #if [[ "$csv_name" == "ibm-ba-insights-engine-operator"* ]]; then
-    #    ${CLI_CMD} scale deployment $(${CLI_CMD} get deployments -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | grep '^ibm-bai-insights-engine-operator') --replicas=0
-    #fi
-    #if [[ "$csv_name" == "ibm-bai-foundation-operator"* ]]; then
-    #    ${CLI_CMD} scale deployment $(${CLI_CMD} get deployments -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | grep '^ibm-bai-foundation-operator') --replicas=0
-    #fi
 
     sleep 5
     # Patch the CSV with the new image
@@ -407,11 +424,12 @@ function patch_csv() {
       ${CLI_CMD} patch csv "$csv_name" -n "$namespace" --type='json' -p="[{'op': 'replace', 'path': '/spec/install/spec/deployments/0/spec/template/spec/initContainers/0/image', 'value': '$updated_image'}]"
     fi
 
-    # Patch the containerImage annotation if it exists
+    # Patch the containerImage annotation if it exists.
+    # Use updated_image (already digest-stripped, version-tagged) rather than
+    # a regex swap so the annotation doesn't keep the SHA from the bundle.
     containerImageAnnotation=$(${CLI_CMD} get csv "$csv_name" -n "$namespace" -o jsonpath='{.metadata.annotations.containerImage}' 2>/dev/null)
     if [[ -n "$containerImageAnnotation" ]]; then
-        updated_annotation=$(echo "$containerImageAnnotation" | sed -E 's|^icr.io/cpopen/|cp.stg.icr.io/cp/|')
-        ${CLI_CMD} annotate csv "$csv_name" -n "$namespace" containerImage="$updated_annotation" --overwrite
+        ${CLI_CMD} annotate csv "$csv_name" -n "$namespace" containerImage="$updated_image" --overwrite
     fi
 
     #Patch the CSV with the image pull secret which has the staging credentials
@@ -427,15 +445,62 @@ function patch_csv() {
     }
     ]"
 
-    ${CLI_CMD} delete deployment $csv_prefix -n "$namespace"
+    # Patch the live deployment's pod template directly (both main container and
+    # init container).
+    # DO NOT use "delete deployment" — that signals OLM to reconcile the CSV,
+    # re-applying the original catalog bundle spec and reverting our image patch.
+    #
+    # After a force-upgrade OLM creates the deployment asynchronously; wait up
+    # to 90s for it to appear before patching so we don't silently skip it.
+    local deploy_wait=0
+    while (( deploy_wait < 90 )); do
+        if ${CLI_CMD} get deployment "$csv_prefix" -n "$namespace" >/dev/null 2>&1; then
+            break
+        fi
+        sleep 5
+        (( deploy_wait += 5 ))
+    done
+
+    ${CLI_CMD} patch deployment "$csv_prefix" -n "$namespace" --type='json' \
+        -p="[{'op': 'replace', 'path': '/spec/template/spec/containers/0/image', 'value': '$updated_image'}]" \
+        2>/dev/null || true
+    # Patch init container image if one exists on the live deployment
+    init_img=$(${CLI_CMD} get deployment "$csv_prefix" -n "$namespace" \
+        -o jsonpath='{.spec.template.spec.initContainers[0].image}' 2>/dev/null || true)
+    if [[ -n "$init_img" ]]; then
+        ${CLI_CMD} patch deployment "$csv_prefix" -n "$namespace" --type='json' \
+            -p="[{'op': 'replace', 'path': '/spec/template/spec/initContainers/0/image', 'value': '$updated_image'}]" \
+            2>/dev/null || true
+    fi
+
+    # A rolling update won't evict a pod that is already stuck in
+    # Init:ImagePullBackOff — Kubernetes waits for the replacement pod to
+    # become Ready before terminating the old one, creating a deadlock.
+    # Delete only the stuck pods belonging to this deployment so the
+    # ReplicaSet immediately creates fresh pods from the patched spec.
+    stuck_pods=$(${CLI_CMD} get pods -n "$namespace" --no-headers \
+        -l "name=${csv_prefix}" \
+        2>/dev/null \
+        | awk 'index($3,"ImagePullBackOff") || index($3,"ErrImagePull") || index($3,"Init:") {print $1}' \
+        || true)
+    if [[ -n "$stuck_pods" ]]; then
+        info "Deleting stuck pods for $csv_prefix to force immediate restart with patched image: $stuck_pods"
+        echo "$stuck_pods" | xargs ${CLI_CMD} delete pod -n "$namespace" --ignore-not-found 2>/dev/null || true
+    fi
     success "The $csv_name CSV has been patched successfully!"
 }
 
-# Function that patches the all catalog sources with the cp.stg.icr.io image which has ImagePullBackOff
+# Function that patches the all catalog sources with the preprod.icr.io image which has ImagePullBackOff
 # THIS FUNCTION IS ONLY USED FOR DEV MODE
 function patch_catalog() {
   local catalog="$1"
   local namespace="$2"
+
+  # ibm-pg-operator-catalog is pinned to a specific SHA digest and must never be patched to staging
+  if [[ "$catalog" == "ibm-pg-operator-catalog" ]]; then
+    info "Skipping staging patch for $catalog (SHA-pinned image)"
+    return 0
+  fi
 
   # Get current image
   current_image=$(kubectl get catalogsource "$catalog" -n "$namespace" -o jsonpath="{.spec.image}")
@@ -443,7 +508,7 @@ function patch_catalog() {
     echo "Failed to get current image for $catalog"
   else
       # Transform the image path
-    new_image=$(echo "$current_image" | sed -E 's|^icr.io/cpopen/|cp.stg.icr.io/cp/|')
+    new_image=$(echo "$current_image" | sed -E 's|^icr.io/cpopen/|preprod.icr.io/cpopen/|')
 
     # Patch catalog with new image
     kubectl patch catalogsource "$catalog" \

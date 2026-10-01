@@ -34,7 +34,7 @@ PROJ_NAME=""
 PROJ_NAME_ALL_NAMESPACE="openshift-operators"
 DOCKER_RES_SECRET_NAME="ibm-entitlement-key"
 REGISTRY_IN_FILE="cp.icr.io"
-STG_REGISTRY_IN_FILE="cp.stg.icr.io"
+STG_REGISTRY_IN_FILE="preprod.icr.io"
 LATEST_REGISTRY_IN_FILE="icr.io"
 OPERATOR_FILE=${PARENT_DIR}/descriptors/operator.yaml
 OPERATOR_FILE_TMP=$TEMP_FOLDER/.operator_tmp.yaml
@@ -1193,7 +1193,7 @@ function apply_cp4a_operator(){
     fi
 
     # For latest mode, transform operator images with :latest tag
-    # Latest mode works on top of dev mode: catalog sources use cp.stg.icr.io (dev),
+    # Latest mode works on top of dev mode: catalog sources use preprod.icr.io (dev),
     # but operator deployment images are patched to use icr.io with :latest tags
     # icp4a-operator uses icr.io/cp4ba-operate/operators
     # workflow-ps-operator, workflow-runtime-operator, pfs-operator use icr.io/cp4ba-baw
@@ -1540,17 +1540,22 @@ function catalog_source_staging() {
         # Get the document index of the catalog source (by name)
         doc_index=$( ${YQ_CMD} r -d* "$OLM_CATALOG_TMP" 'metadata.name' | grep -n "^$name$" | cut -d: -f1 )
 
-        # For dev mode the image for the catalog source has to be in cp.stg.icr.io and a secrets field has to be added
+        # ibm-pg-operator-catalog is pinned to a specific SHA digest and must never be patched to staging
+        if [[ "$name" == "ibm-pg-operator-catalog" ]]; then
+            continue
+        fi
+
+        # For dev mode the image for the catalog source has to be in preprod.icr.io and a secrets field has to be added
         # For latest mode, it works on top of dev mode: use dev catalog sources, then patch operator images to :latest
         if [[ "$RUNTIME_MODE" == "dev" || "$RUNTIME_MODE" == "latest" ]]; then
             # temporarily adding ibm-zen-operator-catalog because as of March 13th 2025 zen has not GAed
-            if [[ "$name" == "ibm-cp4a-operator-catalog" || "$name" == "ibm-content-cortex-operator-catalog"  || "$name" == "ibm-zen-operator-catalog-6-10-0" || "$name" == "cloud-native-postgresql-catalog" || "$name" == "ibm-cp-automation-catalog" || "$name" == "ibm-redis-cp-operator-catalog" ]]; then
+            if [[ "$name" == "ibm-cp4a-operator-catalog" || "$name" == "ibm-content-cortex-operator-catalog"  || "$name" == "ibm-zen-operator-catalog-6-10-0" || "$name" == "cloud-native-postgresql-catalog" ]]; then
                 # Extract the current image value
                 current_image=$(${YQ_CMD} r -d "$((doc_index - 1))" "$OLM_CATALOG_TMP" 'spec.image')
 
                 if [[ -n "$current_image" && "$current_image" == icr.io/cpopen/* ]]; then
                     # Modify the repository path to use staging registry (dev mode base)
-                    updated_image=${current_image/icr.io\/cpopen\//cp.stg.icr.io\/cp/}
+                    updated_image=${current_image/icr.io\/cpopen\//preprod.icr.io\/cpopen/}
 
                     # Update the image field in the YAML
                     ${YQ_CMD} w -i "$OLM_CATALOG_TMP" -d "$((doc_index - 1))" "spec.image" "$updated_image"
@@ -1558,7 +1563,7 @@ function catalog_source_staging() {
             fi
         fi
 
-        # In latest mode, catalog sources use dev mode (cp.stg.icr.io)
+        # In latest mode, catalog sources use dev mode (preprod.icr.io)
         # Operator deployment images are transformed to :latest (handled in apply_cp4a_operator function)
 
     done
@@ -1654,7 +1659,7 @@ function verify_entitlement_key() {
   cli_command="docker"
 
   while [[ -z $entitlement_key ]]; do
-    if [[ "$USER_DOCKER_REG_SERVER" == "cp.stg.icr.io" ]]; then
+    if [[ "$USER_DOCKER_REG_SERVER" == "preprod.icr.io" ]]; then
       if [[ -z "$BAW_AUTO_STG_ENTITLEMENT_KEY" ]]; then
         read -rsp " " entitlement_key
         echo
@@ -1687,7 +1692,7 @@ function verify_entitlement_key() {
         DOCKER_REG_KEY="${entitlement_key#*:}"
         
         # Also handle staging registry if we're using it
-        if [[ "$USER_DOCKER_REG_SERVER" == "cp.stg.icr.io" ]]; then
+        if [[ "$USER_DOCKER_REG_SERVER" == "preprod.icr.io" ]]; then
            DOCKER_REG_USER_STG="iamapikey"
            DOCKER_REG_KEY_STG="${entitlement_key#*:}"
         fi
@@ -1697,7 +1702,7 @@ function verify_entitlement_key() {
            DOCKER_REG_KEY_LATEST="${entitlement_key#*:}"
         fi
       else
-        if [[ "$USER_DOCKER_REG_SERVER" == "cp.stg.icr.io" ]]; then
+        if [[ "$USER_DOCKER_REG_SERVER" == "preprod.icr.io" ]]; then
            DOCKER_REG_KEY_STG=$entitlement_key
            DOCKER_REG_USER_STG="cp"
            DOCKER_REG_USER="cp"
@@ -1768,7 +1773,7 @@ function get_entitlement_registry(){
         get_stg_entitlement_registry
         
         # Set DOCKER_REG_SERVER to cp.icr.io and use the same credentials as staging
-        # (cp.icr.io and cp.stg.icr.io use the same entitlement key)
+        # (cp.icr.io and preprod.icr.io use the same entitlement key)
         DOCKER_REG_SERVER="cp.icr.io"
         DOCKER_REG_USER="$DOCKER_REG_USER_STG"
         DOCKER_REG_KEY="$DOCKER_REG_KEY_STG"
@@ -1895,14 +1900,14 @@ function get_entitlement_registry(){
 }
 
 # Function that asks for the stg entitlement key and verifies it
-# For dev mode it verifies against cp.stg.icr.io
+# For dev mode it verifies against preprod.icr.io
 function get_stg_entitlement_registry(){
 
     # For Entitlement Registry key
     entitlement_key=""
 
     # If env vars are set, skip interactive prompts
-    USER_DOCKER_REG_SERVER="cp.stg.icr.io"
+    USER_DOCKER_REG_SERVER="preprod.icr.io"
     if [ -n "$BAW_AUTO_STG_ENTITLEMENT_KEY" ]; then
         # Check if the key starts with iamapikey: and handle accordingly
         if [[ "$BAW_AUTO_STG_ENTITLEMENT_KEY" == iamapikey:* ]]; then
@@ -2123,7 +2128,7 @@ function create_secret_entitlement_registry(){
         if [[ "$RUNTIME_MODE" == "latest" ]]
         then
             if [[ $AIRGAP_INSTALL != "Yes" ]]; then
-                # Latest mode needs all three registry credentials: cp.icr.io (production), cp.stg.icr.io (staging), and icr.io (latest)
+                # Latest mode needs all three registry credentials: cp.icr.io (production), preprod.icr.io (staging), and icr.io (latest)
                 # Use merged secret that contains credentials for all three registries
                 create_ibm_merged_stg_latest_entitlement_key
             fi
@@ -2152,9 +2157,9 @@ function create_secret_entitlement_registry(){
         if [[ "$RUNTIME_MODE" == "latest" ]]
         then
             if [[ $AIRGAP_INSTALL != "Yes" ]]; then
-                # Latest mode needs all three registry credentials: cp.icr.io (production), cp.stg.icr.io (staging), and icr.io (latest)
+                # Latest mode needs all three registry credentials: cp.icr.io (production), preprod.icr.io (staging), and icr.io (latest)
                 # Use merged secret that contains credentials for all three registries
-                printf "\x1B[1mCreating merged docker-registry secret (cp.icr.io + cp.stg.icr.io + icr.io) in project $project_name_operator...\n\x1B[0m"
+                printf "\x1B[1mCreating merged docker-registry secret (cp.icr.io + preprod.icr.io + icr.io) in project $project_name_operator...\n\x1B[0m"
                 create_ibm_merged_stg_latest_entitlement_key "$project_name_operator"
             fi
         fi
@@ -2181,9 +2186,9 @@ function create_secret_entitlement_registry(){
         if [[ "$RUNTIME_MODE" == "latest" ]]
         then
             if [[ $AIRGAP_INSTALL != "Yes" ]]; then
-                # Latest mode needs all three registry credentials: cp.icr.io (production), cp.stg.icr.io (staging), and icr.io (latest)
+                # Latest mode needs all three registry credentials: cp.icr.io (production), preprod.icr.io (staging), and icr.io (latest)
                 # Use merged secret that contains credentials for all three registries
-                printf "\x1B[1mCreating merged docker-registry secret (cp.icr.io + cp.stg.icr.io + icr.io) in project $project_name_cs_service...\n\x1B[0m"
+                printf "\x1B[1mCreating merged docker-registry secret (cp.icr.io + preprod.icr.io + icr.io) in project $project_name_cs_service...\n\x1B[0m"
                 create_ibm_merged_stg_latest_entitlement_key "$project_name_cs_service"
             fi
         fi
@@ -2212,9 +2217,9 @@ function create_secret_entitlement_registry(){
             if [[ "$RUNTIME_MODE" == "latest" ]]
             then
                 if [[ $AIRGAP_INSTALL != "Yes" ]]; then
-                    # Latest mode needs all three registry credentials: cp.icr.io (production), cp.stg.icr.io (staging), and icr.io (latest)
+                    # Latest mode needs all three registry credentials: cp.icr.io (production), preprod.icr.io (staging), and icr.io (latest)
                     # Use merged secret that contains credentials for all three registries
-                    printf "\x1B[1mCreating merged docker-registry secret (cp.icr.io + cp.stg.icr.io + icr.io) in project $item...\n\x1B[0m"
+                    printf "\x1B[1mCreating merged docker-registry secret (cp.icr.io + preprod.icr.io + icr.io) in project $item...\n\x1B[0m"
 
                     create_ibm_merged_stg_latest_entitlement_key "$item"
                 fi
@@ -3318,7 +3323,7 @@ EOF
 }
 
 function create_ibm_merged_stg_latest_entitlement_key() {
-    # For latest mode: create a single secret with credentials for ALL THREE registries: cp.icr.io, cp.stg.icr.io, and icr.io
+    # For latest mode: create a single secret with credentials for ALL THREE registries: cp.icr.io, preprod.icr.io, and icr.io
     # Accept optional namespace parameter, default to $project_name
     local target_namespace=${1:-$project_name}
     

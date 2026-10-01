@@ -591,8 +591,9 @@ function patch_csv() {
         msg "No image found in CSV $csv_name"
         msg "The $csv_name CSV not patched!"
     else
-        # Transform the image path
-        updated_image=$(echo "$image" | sed -E 's|^icr.io/cpopen/|cp.stg.icr.io/cp/|')
+        # Transform the image path: redirect to preprod staging registry (not cp.stg.icr.io/cp
+        # which was incorrect and caused a second run to be needed to get the right registry).
+        updated_image=$(echo "$image" | sed -E 's|^icr.io/cpopen/|preprod.icr.io/cpopen/|')
         #if [[ "$csv_name" == "ibm-ba-insights-engine-operator"* ]]; then
         #    ${OC} scale deployment $(${OC} get deployments -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | grep '^ibm-bai-insights-engine-operator') --replicas=0
         #fi
