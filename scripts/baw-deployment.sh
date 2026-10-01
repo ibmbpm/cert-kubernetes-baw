@@ -28,12 +28,13 @@ function show_help() {
     echo "Options:"
     echo "  -h  Display the help"
     #echo "  -m  Optional: The valid mode types are:[upgradeOperator], [upgradeOperatorStatus], [upgradeDeployment], [upgradeDeploymentStatus] and [generateIngress]"
-    echo "  -m  Optional: The valid mode types are: [generateIngress]"
+    echo "  -m  Optional: The valid mode types are: [generateIngress] and [generateGatewayAPITemplate]"
     # echo "  -s  The value of the update approval strategy. The valid values are: [automatic] and [manual]."
     echo "  -n  Required: The target namespace of the BAW deployment.(If BAW is separate of operator and operand, the value is namespace of BAW operator)"
     echo "  -i  Optional: Operator image name, by default it is cp.icr.io/cp/cp4a/icp4a-operator:$CP4BA_RELEASE_BASE"
     echo "  -p  Optional: Pull secret to use to connect to the registry, by default it is ibm-entitlement-key"
     echo "  --ingress  Only for Other type of platform (not OCP or ROKS): Platform type for which the ingress templates are created. Possible options are rancher and tanzu"
+    echo "  --platform Only for generateGatewayAPITemplate mode: Platform type for which the Gateway API templates are created. Possible options are rancher"
     echo "  --enable-private-catalog Optional: Set this flag to let the script to switch CatalogSource from global to namespace scoped. Default is in openshift-marketplace namespace"
     echo "  ${YELLOW_TEXT}* Running the script to create a custom resource file for new BAW deployment:${RESET_TEXT}"
     echo "      - STEP 1: Run the script with \"-n <BAW_NAMESPACE>\"."
@@ -60,12 +61,12 @@ function parse_arguments() {
                 exit 1
             fi
             RUNTIME_MODE=$1
-            if [[ $RUNTIME_MODE == "upgradeOperator" || $RUNTIME_MODE == "upgradeOperatorStatus" || $RUNTIME_MODE == "upgradeDeployment" || $RUNTIME_MODE == "upgradeDeploymentStatus" || $RUNTIME_MODE == "generateIngress" ]]; then
-#            if [[ $RUNTIME_MODE == "generateIngress" ]]; then
+            if [[ $RUNTIME_MODE == "upgradeOperator" || $RUNTIME_MODE == "upgradeOperatorStatus" || $RUNTIME_MODE == "upgradeDeployment" || $RUNTIME_MODE == "upgradeDeploymentStatus" || $RUNTIME_MODE == "generateIngress" || $RUNTIME_MODE == "generateGatewayAPITemplate" ]]; then
+#            if [[ $RUNTIME_MODE == "generateIngress" || $RUNTIME_MODE == "generateGatewayAPITemplate" ]]; then
                 echo -n
             else
-                echo -e "Provide a valid argument for -m: [upgradeOperator] or [upgradeOperatorStatus] or [upgradeDeployment] or [upgradeDeploymentStatus] or [generateIngress]"
-#                echo -e "Provide a valid argument for -m: generateIngress"
+                echo -e "Provide a valid argument for -m: [upgradeOperator] or [upgradeOperatorStatus] or [upgradeDeployment] or [upgradeDeploymentStatus] or [generateIngress] or [generateGatewayAPITemplate]"
+#                echo -e "Provide a valid argument for -m: [generateIngress] or [generateGatewayAPITemplate]"
                 exit -1
             fi
             ;;
@@ -154,6 +155,20 @@ function parse_arguments() {
                 exit -1
             fi
             ;;
+        --platform)
+            shift
+            if [ -z $1 ]; then
+                echo "Invalid option: --platform flag requires an argument (rancher)"
+                exit 1
+            fi
+            GATEWAY_API_PLATFORM=$1
+            if [[ $GATEWAY_API_PLATFORM == "rancher" ]]; then
+                echo -n
+            else
+                msg "Provide a valid argument for --platform: [rancher]"
+                exit -1
+            fi
+            ;;
         dev)
         SCRIPT_MODE="dev"
         ;;
@@ -201,7 +216,7 @@ DOCKER_REG_USER=""
 
 if [[ "$SCRIPT_MODE" == "baw-dev" || "$SCRIPT_MODE" == "dev" || "$SCRIPT_MODE" == "review" ]] # During dev, OLM uses stage image repo
 then
-    DOCKER_REG_SERVER="cp.stg.icr.io"
+    DOCKER_REG_SERVER="preprod.icr.io"
     if [[ -z $2 ]]; then
         IMAGE_TAG_DEV="${CP4BA_RELEASE_BASE}"
     else
@@ -3414,7 +3429,7 @@ function get_entitlement_registry(){
             use_entitlement="yes"
             if [[ "$SCRIPT_MODE" == "dev" || "$SCRIPT_MODE" == "review" || "$SCRIPT_MODE" == "OLM" ]]
             then
-                DOCKER_REG_SERVER="cp.stg.icr.io"
+                DOCKER_REG_SERVER="preprod.icr.io"
             else
                 DOCKER_REG_SERVER="cp.icr.io"
             fi
@@ -8662,6 +8677,120 @@ function apply_pattern_cr(){
         ${SED_COMMAND} "/cp\/cp4a\/ban\/navigator/{n;s/tag:.*/tag: \"${IMAGE_TAG_DEV}\"/;}" ${CP4A_PATTERN_FILE_TMP}
         ${SED_COMMAND} "/cp\/cp4a\/ban\/navigator-sso/{n;s/tag:.*/tag: \"${IMAGE_TAG_DEV}\"/;}" ${CP4A_PATTERN_FILE_TMP}
     fi
+    # Add BAI dev configuration when dev mode is enabled and BAI is selected
+    if [[ "$SCRIPT_MODE" == "dev" && " ${OPT_COMPONENTS_CR_SELECTED[@]} " =~ "bai" ]]; then
+        info "Dev mode detected with BAI enabled - configuring BAI with staging images"
+        
+        # Add keytool_init_container to shared_configuration.images
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.shared_configuration.images.keytool_init_container.repository "preprod.icr.io/cp/cp4a/bai/dba-keytool-initcontainer"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.shared_configuration.images.keytool_init_container.tag "26.0.0-IF003"
+        
+        # Configure bai_configuration section
+        # Use CONTENT admin user for BAI
+        tmp_bai_admin_user="$(prop_user_profile_property_file CONTENT_INITIALIZATION.LDAP_ADMIN_USER_NAME)"
+        tmp_bai_admin_user=$(sed -e 's/^"//' -e 's/"$//' <<<"$tmp_bai_admin_user")
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.admin_user "\"$tmp_bai_admin_user\""
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.image_credentials.registry "preprod.icr.io/cp/cp4a"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.image_pull_policy "IfNotPresent"
+        
+        # BPMN configuration
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.install "true"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.parallelism "2"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "preprod.icr.io/cp/cp4a/bai/bai-bpmn"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF003"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.force_elasticsearch_timeseries "true"
+        
+        # ICM configuration
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.install "true"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.parallelism "2"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "preprod.icr.io/cp/cp4a/bai/bai-icm"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF003"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.icm.force_elasticsearch_timeseries "true"
+        
+        # Content configuration
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.install "true"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.parallelism "2"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "preprod.icr.io/cp/cp4a/bai/bai-flink"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF003"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.force_elasticsearch_timeseries "true"
+        
+        
+        # Navigator configuration
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.install "true"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.parallelism "2"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.image.repository "preprod.icr.io/cp/cp4a/bai/bai-flink"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.image.tag "26.0.0-IF003"
+        
+        # Application setup configuration
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.application_setup.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-application-setup"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.application_setup.image.tag "26.0.0-IF003"
+        
+        # Setup configuration
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.setup.image.repository "preprod.icr.io/cp/cp4a/bai/bai-setup"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.setup.image.tag "26.0.0-IF003"
+        
+        # Management configuration
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-management"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.image.tag "26.0.0-IF003"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.backend.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-management-backend"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.backend.image.tag "26.0.0-IF003"
+        
+        # Init image configuration
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.init_image.image.repository "preprod.icr.io/cp/cp4a/bai/bai-init"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.init_image.image.tag "26.0.0-IF003"
+        
+        # Init image configuration
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.keytool_init_container.image.repository "preprod.icr.io/cp/cp4a/bai/dba-keytool-initcontainer"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.keytool_init_container.image.tag "26.0.0-IF003"
+        
+        # Business Performance Center configuration
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.business_performance_center.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-cockpit"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.business_performance_center.image.tag "26.0.0-IF003"
+        
+        success "BAI dev configuration added with staging images (preprod.icr.io)"
+    fi
+    # Add business_event configuration when dev mode is enabled and BAI is selected
+    if [[ "$SCRIPT_MODE" == "dev" && " ${OPT_COMPONENTS_CR_SELECTED[@]} " =~ "bai" ]]; then
+        if [[ " ${OPT_COMPONENTS_CR_SELECTED[@]} " =~ "baw_authoring" ]]; then
+            info "Adding business_event configuration to workflow_authoring_configuration"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.workflow_authoring_configuration.business_event.enable "true"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.workflow_authoring_configuration.business_event.enable_task_record "true"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.workflow_authoring_configuration.business_event.enable_task_api "true"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.workflow_authoring_configuration.business_event.subscription[0].app_name "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.workflow_authoring_configuration.business_event.subscription[0].version "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.workflow_authoring_configuration.business_event.subscription[0].component_type "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.workflow_authoring_configuration.business_event.subscription[0].component_name "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.workflow_authoring_configuration.business_event.subscription[0].element_type "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.workflow_authoring_configuration.business_event.subscription[0].element_name "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.workflow_authoring_configuration.business_event.subscription[0].nature "*"
+            success "Business event configuration added to workflow_authoring_configuration"
+        else
+            info "Adding business_event configuration to baw_configuration"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].business_event.enable "true"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].business_event.enable_task_record "true"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].business_event.enable_task_api "true"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].business_event.subscription[0].app_name "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].business_event.subscription[0].version "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].business_event.subscription[0].component_type "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].business_event.subscription[0].component_name "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].business_event.subscription[0].element_type "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].business_event.subscription[0].element_name "*"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].business_event.subscription[0].nature "*"
+            success "Business event configuration added to baw_configuration"
+        fi
+    fi
+
+    # Add full_text_search configuration when workflow_runtime_mcp_server is selected for runtime patterns
+    containsElement "workflow_runtime_mcp_server" "${OPT_COMPONENTS_CR_SELECTED[@]}"
+    if [[ $? -eq 0 ]]; then
+        if [[ " ${PATTERNS_CR_SELECTED[@]} " =~ "workflow-runtime" ]]; then
+            info "Adding full_text_search configuration to baw_configuration"
+            ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.baw_configuration[0].full_text_search.enable "true"
+            success "Full text search configuration added to baw_configuration"
+        fi
+    fi
+
+
 
     if [[ " ${PATTERNS_CR_SELECTED[@]} " =~ "document_processing" ]]; then
         ${SED_COMMAND} "s/.*# ecm_configuration:.*/  # ecm_configuration:/g" ${CP4A_PATTERN_FILE_TMP}
@@ -9332,24 +9461,28 @@ function shutdown_operator(){
 }
 
 function cncf_install(){
+  # Patch the ibm-cpp-config configmap with the required label (upgrade scenario)
+  source $BAW_CNCF_FOLDER/baw-install.sh
+  patch_cs_config_map "$CP4BA_SERVICES_NS"
+
   sed -e '/dba_license/{n;s/value:.*/value: accept/;}' ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
   sed -e '/baw_license/{n;s/value:.*/value: accept/;}' ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
   sed -e '/fncm_license/{n;s/value:.*/value: accept/;}' ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
   sed -e '/ier_license/{n;s/value:.*/value: accept/;}' ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
 
-  if [ ! -z ${IMAGEREGISTRY} ]; then
+  if [ ! -z "${IMAGEREGISTRY:-}" ]; then
   # Change the location of the image
   echo "Using the operator image name: $IMAGEREGISTRY"
   sed -e "s|image: .*|image: \"$IMAGEREGISTRY\" |g" ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
   elif [[ "$SCRIPT_MODE" == "dev" || "$SCRIPT_MODE" == "review" ]]; then
-  # In dev/review mode rewrite icr.io/cpopen/<image> @sha256:<digest> → cp.stg.icr.io/cp/<image>:<IMAGE_TAG_DEV>
+  # In dev/review mode rewrite icr.io/cpopen/<image> @sha256:<digest> → preprod.icr.io/cp/<image>:<IMAGE_TAG_DEV>
   # The @sha256 digest in operator.yaml is prod-only and does not exist in the staging registry.
   # Strip any existing tag or digest suffix and replace with IMAGE_TAG_DEV.
-  sed -e "s|icr\.io/cpopen/\([^ @: ]*\)[^[:space:]]*|cp.stg.icr.io/cp/\1:${IMAGE_TAG_DEV}|g" ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
+  sed -e "s|icr\.io/cpopen/\([^ @: ]*\)[^[:space:]]*|preprod.icr.io/cp/\1:${IMAGE_TAG_DEV}|g" ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
   fi
 
   # Change the pullSecrets if needed
-  if [ ! -z ${PULLSECRET} ]; then
+  if [ ! -z "${PULLSECRET:-}" ]; then
       echo "Setting pullSecrets to $PULLSECRET"
       sed -e "s|ibm-entitlement-key|$PULLSECRET|g" ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml > ${CUR_DIR}/../upgradeOperatorsav.yaml ;  mv ${CUR_DIR}/../upgradeOperatorsav.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
   else
@@ -9722,6 +9855,18 @@ if [ "$RUNTIME_MODE" == "generateIngress" ]; then
     generate_ingress_templates $tls_flag # function definition can be found in helper/baw-deployment-modes/ingress-mode.sh
 fi
 
+# IF the GATEWAY_API_PLATFORM variable is set that means the user has used --platform flag and wants to generate Gateway API template files
+if [ "$RUNTIME_MODE" == "generateGatewayAPITemplate" ]; then
+    if [[ ($GATEWAY_API_PLATFORM != "rancher") ]]; then
+        echo -e "\x1B[1;31mPlease provide a valid value for \"--platform [rancher]\" option.\n\x1B[0m"
+        exit 1
+    fi
+
+    # Import the functions required when Gateway API flag is passed to the script
+    source ${CUR_DIR}/helper/baw-deployment-modes/gateway-api-mode.sh
+    generate_gateway_api_templates # function definition can be found in helper/baw-deployment-modes/gateway-api-mode.sh
+fi
+
 if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
     upgrade_operator_project_name=$TARGET_PROJECT_NAME
 
@@ -10072,7 +10217,16 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
     ############## End - Decide which CPfs migration mode should be used ##############
 
     ############## Start - Decide which catalog source (GNC/Private) should be used ##############
-    if [[ "$PLATFORM_SELECTED" != "others" ]]; then
+    # Check if OLM is managing CP4BA by looking for existing subscriptions
+    has_olm="false"
+    if ${CLI_CMD} get crd subscriptions.operators.coreos.com >/dev/null 2>&1; then
+        local_sub_inst_list=$(${CLI_CMD} get subscription.operators.coreos.com -n $TARGET_PROJECT_NAME --ignore-not-found 2>/dev/null | grep ibm-cp4a-operator-catalog | awk '{if(NR>0){if(NR==1){ arr=$1; }else{ arr=arr" "$1; }} } END{ print arr }')
+        if [[ -n "$local_sub_inst_list" ]]; then
+            has_olm="true"
+        fi
+    fi
+
+    if [[ "$PLATFORM_SELECTED" != "other" || "$has_olm" == "true" ]]; then
         # checking existing catalog type
         if ${CLI_CMD} get catalogsource -n openshift-marketplace --no-headers --ignore-not-found | grep ibm-cp4a-operator-catalog >/dev/null 2>&1; then
             CATALOG_FOUND="Yes"
@@ -10870,7 +11024,7 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
     ############## End - Decide whether to create savepoint for Flink job ##############
 
     ############## Start - Migration CPfs mode and upgrade CP4BA Operators ##############
-    if [[ "$PLATFORM_SELECTED" == "others" ]]; then
+    if [[ "$PLATFORM_SELECTED" == "other" && "$has_olm" == "false" ]]; then
         [ -f ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml ] && rm ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
         cp ${CUR_DIR}/../descriptors/operator.yaml ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml
         cncf_install
@@ -10919,6 +11073,13 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
         for i in ${!sub_array[@]}; do
             if [[ ! -z "${sub_array[i]}" ]]; then
                 if [[ ${sub_array[i]} = ibm-cp4a-operator* || ${sub_array[i]} = ibm-cp4a-wfps-operator* || ${sub_array[i]} = ibm-content-operator* || ${sub_array[i]} = icp4a-foundation-operator* || ${sub_array[i]} = ibm-pfs-operator* || ${sub_array[i]} = ibm-ads-operator* || ${sub_array[i]} = ibm-dpe-operator* || ${sub_array[i]} = ibm-odm-operator* || ${sub_array[i]} = ibm-insights-engine-operator* || ${sub_array[i]} = ibm-workflow-operator* ]]; then
+                    # Remove startingCSV if present so OLM can follow the upgrade graph to the latest version.
+                    # A pinned startingCSV prevents OLM from upgrading even when the channel is updated.
+                    starting_csv=$(${CLI_CMD} get subscriptions.operators.coreos.com ${sub_array[i]} -n $TEMP_OPERATOR_PROJECT_NAME -o jsonpath='{.spec.startingCSV}' 2>/dev/null)
+                    if [[ -n "$starting_csv" ]]; then
+                        ${CLI_CMD} patch subscriptions.operators.coreos.com ${sub_array[i]} -n $TEMP_OPERATOR_PROJECT_NAME --type=json -p '[{"op":"remove","path":"/spec/startingCSV"}]' >/dev/null 2>&1
+                        info "Removed startingCSV '$starting_csv' from subscription '${sub_array[i]}'"
+                    fi
                     ${CLI_CMD} patch subscriptions.operators.coreos.com ${sub_array[i]} -n $TEMP_OPERATOR_PROJECT_NAME -p "{\"spec\":{\"channel\":\"$CP4BA_CHANNEL_VERSION\"}}" --type=merge >/dev/null 2>&1
                     if [ $? -eq 0 ]
                     then
@@ -10927,6 +11088,15 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
                     else
                         fail "Failed to update the channel of subscription '${sub_array[i]}' to $CP4BA_CHANNEL_VERSION! exiting now..."
                         exit 1
+                    fi
+                    # Delete the currently installed CSV so OLM re-resolves from the catalog.
+                    # This is necessary when the catalog has no upgrade-graph edge from the installed
+                    # version (e.g. wfps v25.0.6 -> v25.0.7): deleting the old CSV forces OLM to
+                    # install the latest available version directly.
+                    installed_csv=$(${CLI_CMD} get subscriptions.operators.coreos.com ${sub_array[i]} -n $TEMP_OPERATOR_PROJECT_NAME -o jsonpath='{.status.installedCSV}' 2>/dev/null)
+                    if [[ -n "$installed_csv" && "$installed_csv" != *"${CP4BA_CSV_VERSION#v}"* ]]; then
+                        info "Deleting stale CSV '$installed_csv' for subscription '${sub_array[i]}' to unblock OLM upgrade"
+                        ${CLI_CMD} delete csv "$installed_csv" -n $TEMP_OPERATOR_PROJECT_NAME >/dev/null 2>&1 || true
                     fi
                 fi
             else
@@ -11030,12 +11200,15 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
             info "Checking CP4BA operator catalog pod ready or not in the project \"$TEMP_CATALOG_PROJECT_NAME\""
 
             # In dev mode, watch for operator pods landing in ImagePullBackOff and
-            # patch their CSVs to use cp.stg.icr.io images.  A one-shot call here
+            # patch their CSVs to use preprod.icr.io images.  A one-shot call here
             # fires too early (OLM hasn't created the new pods yet), so we use the
             # retry wrapper which polls until the namespace is stable.
             if [[ "$SCRIPT_MODE" == "dev" ]]; then
                 source $BAW_CNCF_FOLDER/baw-utils.sh
-                wait_and_patch_operator_pods $CP4BA_OPERATOR_NS
+                patch_catalog "ibm-cp4a-operator-catalog" $TEMP_CATALOG_PROJECT_NAME
+                patch_catalog "ibm-fncm-operator-catalog" $TEMP_CATALOG_PROJECT_NAME
+                sleep 10
+                patch_failed_operator_pods $CP4BA_OPERATOR_NS
             fi
 
             maxRetry=50
@@ -11051,27 +11224,42 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
                     cert_mgr_catalog_pod_name=$(${CLI_CMD} get pod -l=olm.catalogSource=ibm-cert-manager-catalog -n openshift-marketplace -o 'custom-columns=NAME:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[0].ready,DELETED:.metadata.deletionTimestamp' --no-headers | grep 'Running' | grep 'true' | grep '<none>' | head -1 | awk '{print $1}')
                     license_catalog_pod_name=$(${CLI_CMD} get pod -l=olm.catalogSource=ibm-licensing-catalog -n openshift-marketplace -o 'custom-columns=NAME:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[0].ready,DELETED:.metadata.deletionTimestamp' --no-headers | grep 'Running' | grep 'true' | grep '<none>' | head -1 | awk '{print $1}')
                 fi
-                if [[ ( -z $cert_mgr_catalog_pod_name) || ( -z $license_catalog_pod_name) || ( -z $cs_catalog_pod_name) || ( -z $cp4a_catalog_pod_name) || (-z $fncm_catalog_pod_name) || (-z $postgresql_catalog_pod_name) ]]; then
-                    if [[ $retry -eq ${maxRetry} ]]; then
-                        printf "\n"
-                        if [[ -z $cp4a_catalog_pod_name ]]; then
-                            warning "Timeout waiting for ibm-cp4a-operator-catalog catalog pod to be ready in the project \"$TEMP_CATALOG_PROJECT_NAME\""
-                        elif [[ -z $fncm_catalog_pod_name ]]; then
-                            warning "Timeout waiting for ibm-fncm-operator-catalog catalog pod to be ready in the project \"$TEMP_CATALOG_PROJECT_NAME\""
-                        elif [[ -z $postgresql_catalog_pod_name ]]; then
-                            warning "Timeout waiting for cloud-native-postgresql-catalog catalog pod to be ready in the project \"$TEMP_CATALOG_PROJECT_NAME\""
-                        elif [[ -z $cs_catalog_pod_name ]]; then
-                            warning "Timeout waiting for $CS_CATALOG_VERSION catalog pod to be ready in the project \"$TEMP_CATALOG_PROJECT_NAME\""
-                        elif [[ -z $cert_mgr_catalog_pod_name ]]; then
-                            warning "Timeout waiting for ibm-cert-manager-catalog catalog pod to be ready in the project \"openshift-marketplace\""
-                        elif [[ -z $license_catalog_pod_name ]]; then
-                            warning "Timeout waiting for ibm-licensing-catalog catalog pod to be ready in the project \"openshift-marketplace\""
+
+                # Build list of catalog pods to check — only include catalogs that
+                # actually exist as a CatalogSource in the cluster so we never block
+                # on a catalog that is not part of this deployment.
+                pods_to_check=(
+                    "ibm-cp4a-operator-catalog:$cp4a_catalog_pod_name"
+                    "ibm-fncm-operator-catalog:$fncm_catalog_pod_name"
+                    "$CS_CATALOG_VERSION:$cs_catalog_pod_name"
+                    "ibm-cert-manager-catalog:$cert_mgr_catalog_pod_name"
+                    "ibm-licensing-catalog:$license_catalog_pod_name"
+                )
+                # Only wait for postgresql catalog if its CatalogSource exists
+                if [[ -n "$postgresql_catalog_pod_name" ]] || \
+                   ${CLI_CMD} get catalogsource cloud-native-postgresql-catalog -n $TEMP_CATALOG_PROJECT_NAME >/dev/null 2>&1; then
+                    pods_to_check+=("cloud-native-postgresql-catalog:$postgresql_catalog_pod_name")
+                fi
+
+                all_ready=true
+                for entry in "${pods_to_check[@]}"; do
+                    catalog_name="${entry%%:*}"
+                    pod_val="${entry#*:}"
+                    if [[ -z "$pod_val" ]]; then
+                        all_ready=false
+                        if [[ $retry -eq ${maxRetry} ]]; then
+                            warning "Timeout waiting for $catalog_name catalog pod to be ready in the project \"$TEMP_CATALOG_PROJECT_NAME\""
                         fi
+                    fi
+                done
+
+                if [[ "$all_ready" == "false" ]]; then
+                    if [[ $retry -eq ${maxRetry} ]]; then
                         exit 1
                     else
                         if [[ "$SCRIPT_MODE" == "dev" ]]; then
                             source $BAW_CNCF_FOLDER/baw-utils.sh
-                            wait_and_patch_operator_pods $CP4BA_OPERATOR_NS
+                            patch_failed_operator_pods $CP4BA_OPERATOR_NS
                         fi
                         sleep 30
                         echo -n "..."
@@ -11087,14 +11275,13 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
             exit 1
         fi
 
-        # check_cp4ba_operator_version $TARGET_PROJECT_NAME
-        # check_content_operator_version $TARGET_PROJECT_NAME
-        # if [ -z "$UPDATE_APPROVAL_STRATEGY" ]; then
-        #     # info "The default value is [automatic] for \"-s <UPDATE_APPROVAL_STRATEGY>\" option. "
-        #     # info "run script with -h option for help. "
-        #     # read -rsn1 -p"Press Enter/Return to continue or CTRL+C to break";echo
-        #     UPDATE_APPROVAL_STRATEGY="automatic"
-        # fi
+        # In dev mode, after catalogs are ready OLM will spawn new operator pods that
+        # land in Init:ImagePullBackOff because they pull from icr.io/cpopen. Watch and
+        # patch them until stable before proceeding with the subscription upgrade checks.
+        if [[ "$SCRIPT_MODE" == "dev" ]]; then
+            source $BAW_CNCF_FOLDER/baw-utils.sh
+            wait_and_patch_operator_pods $CP4BA_OPERATOR_NS 600
+        fi
 
         # Upgrade CP4BA operator
         info "Starting to upgrade CP4BA operator"
@@ -12003,6 +12190,17 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
         done
         echo "****************************************************************************"
 
+        # In dev mode, CPFS upgrade triggers OLM to reconcile all operator subscriptions,
+        # spawning new pods that pull from icr.io/cpopen and land in ImagePullBackOff.
+        # Patch them now before the subscription version check loop starts — the loop's
+        # per-retry patch_failed_operator_pods fires every 10s but the maxRetry window
+        # (40 × 10s) is not long enough if the pod is still being created when we enter.
+        # This mirrors the same call in 26.0.0 (baw-deployment.sh line 11317).
+        if [[ "$SCRIPT_MODE" == "dev" ]]; then
+            source $BAW_CNCF_FOLDER/baw-utils.sh
+            wait_and_patch_operator_pods $TEMP_OPERATOR_PROJECT_NAME 600
+        fi
+
         # Checking CP4BA operator CSV
         # change this value for $CP4BA_RELEASE_BASE-IFIX
         sub_inst_list=$(${CLI_CMD} get subscriptions.operators.coreos.com -n $TEMP_OPERATOR_PROJECT_NAME|grep ibm-cp4a-operator-catalog|awk '{if(NR>0){if(NR==1){ arr=$1; }else{ arr=arr" "$1; }} } END{ print arr }')
@@ -12021,7 +12219,7 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
                     then
                         success "The channel of subscription '${sub_array[i]}' is $currentChannel!"
                         printf "\n"
-                        maxRetry=40
+                        maxRetry=60
                         info "Waiting for the \"${sub_array[i]}\" subscription be upgraded to the ClusterServiceVersions(CSV) \"v$target_csv_version\""
                         for ((retry=0;retry<=${maxRetry};retry++)); do
                             current_version=$(${CLI_CMD} get subscriptions.operators.coreos.com ${sub_array[i]} --no-headers --ignore-not-found -n $TEMP_OPERATOR_PROJECT_NAME -o 'jsonpath={.status.currentCSV}') >/dev/null 2>&1
@@ -12075,6 +12273,10 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
                                     warning "Timeout waiting for upgrading \"${sub_array[i]}\" subscription from ${installed_version} to ${target_csv_version} in the project \"$TEMP_OPERATOR_PROJECT_NAME\""
                                     break
                                 else
+                                    if [[ "$SCRIPT_MODE" == "dev" ]]; then
+                                        source $BAW_CNCF_FOLDER/baw-utils.sh
+                                        patch_failed_operator_pods $TEMP_OPERATOR_PROJECT_NAME
+                                    fi
                                     sleep 10
                                     echo -n "..."
                                     continue

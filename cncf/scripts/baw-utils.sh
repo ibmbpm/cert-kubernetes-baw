@@ -147,16 +147,20 @@ function create_all_catalog_sources(){
             ${YQ_CMD} w -i "$catalog_source_file_name" -d "$((doc_index - 1))" "metadata.namespace" "$baw_namespace"
         fi
 
-        # For dev mode the image for the catalog source has to be in cp.stg.icr.io and a secrets field has to be added
+        # For dev mode the image for the catalog source has to be in preprod.icr.io and a secrets field has to be added
         if [[ "$dev" == true ]]; then
+            # ibm-pg-operator-catalog is pinned to a specific SHA digest and must never be patched to staging
+            if [[ "$name" == "ibm-pg-operator-catalog" ]]; then
+                continue
+            fi
             # temporarily adding ibm-zen-operator-catalog because as of March 13th 2025 zen has not GAed
-            if [[ "$name" == "ibm-cp4a-operator-catalog" || "$name" == "ibm-fncm-operator-catalog"  || "$name" =~ "ibm-zen-operator-catalog" || "$name" == "ibm-pg-operator-catalog" || "$name" == "ibm-cp-automation-catalog" ]]; then
+            if [[ "$name" == "ibm-cp4a-operator-catalog" || "$name" == "ibm-fncm-operator-catalog" || "$name" == "ibm-zen-operator-catalog-6-10-0" || "$name" == "cloud-native-postgresql-catalog" ]]; then
                 # Extract the current image value
                 current_image=$(${YQ_CMD} r -d "$((doc_index - 1))" "$catalog_source_file_name" 'spec.image')
 
                 if [[ -n "$current_image" && "$current_image" == icr.io/cpopen/* ]]; then
                     # Modify the repository path
-                    updated_image=${current_image/icr.io\/cpopen\//cp.stg.icr.io\/cp/}
+                    updated_image=${current_image/icr.io\/cpopen\//preprod.icr.io\/cpopen/}
 
                     # Update the image field in the YAML
                     ${YQ_CMD} w -i "$catalog_source_file_name" -d "$((doc_index - 1))" "spec.image" "$updated_image"
@@ -270,40 +274,55 @@ function get_common_service_version() {
 
 function patch_failed_operator_pods() {
   local ns=$1
-  local head_to_fetch=${2:-"head -n 1"}
+  local head_to_fetch=${2:-"sort -V | tail -n 1"}
 
   pods=$(kubectl get pods -n "$ns" --no-headers | awk 'index($3,"ImagePullBackOff") || index($3,"ErrImagePull") || index($3,"Pending") {print $1}')
-  if [[ $head_to_fetch == "head -n 1" ]]; then
-    info "List of Pod need to be patched: ${pods}"
+
+  # Filter down to only operator pods (strip the <hash>-<hash> suffix; keep only
+  # those whose base name ends with "operator"). Catalog pods and other non-operator
+  # pods are intentionally excluded here — catalogs are patched separately via
+  # patch_catalog().
+  operator_pods=""
+  for pod in $pods; do
+      base=$(echo "$pod" | sed -E 's/-[a-z0-9]{8,10}-[a-z0-9]{4,5}$//')
+      if [[ $base == *operator ]]; then
+          operator_pods="$operator_pods $pod"
+      fi
+  done
+
+  if [[ -z "$operator_pods" ]]; then
+      info "No operator pods need patching."
+      return 0
   fi
 
-  for pod in $pods; do
-      if [[ $pod == *-catalog-* ]]; then
-          catalog_name=$(echo "$pod" | sed 's/\(-catalog\).*/\1/')
-          patch_catalog "$catalog_name" "$ns"
-      else
-          base=$(echo "$pod" | sed 's/\(-operator\).*/\1/')
-          if [[ $base == *operator ]]; then
-            patch_csv "$base" "$ns" "$head_to_fetch"
-          fi
-      fi
+  info "Operator pods to be patched: ${operator_pods}"
+  for pod in $operator_pods; do
+      base=$(echo "$pod" | sed -E 's/-[a-z0-9]{8,10}-[a-z0-9]{4,5}$//')
+      patch_csv "$base" "$ns" "$head_to_fetch"
   done
 }
 
 # Wait for operator pods to appear and patch any that land in ImagePullBackOff.
-# Keeps retrying until no failing operator pods are found for two consecutive
-# checks, then returns.  Caps at max_wait seconds so it never blocks forever.
+# Keeps retrying until no failing operator pods are found for a run of
+# stable_needed consecutive clean polls, then returns.
+# Caps at max_wait seconds so it never blocks forever.
 # THIS FUNCTION IS ONLY USED FOR DEV MODE
 function wait_and_patch_operator_pods() {
     local ns=$1
     local max_wait=${2:-300}   # seconds before giving up (default 5 min)
     local poll_interval=15     # seconds between polls
-    local stable_needed=2      # consecutive clean polls before we declare done
+    # Require 4 consecutive clean polls (60s) before declaring done.
+    # OLM can take 60-120s to create the InstallPlan → deployment → pod after a
+    # force-upgrade; 2 clean polls (30s) is not enough to be sure the pod has
+    # appeared and been patched.
+    local stable_needed=4
     local stable=0
     local elapsed=0
 
     info "[dev] Watching for operator pods in ImagePullBackOff in project \"$ns\" (timeout ${max_wait}s)..."
     while (( elapsed < max_wait )); do
+        # Match all failure states: ImagePullBackOff, ErrImagePull, and
+        # Init: variants of both (e.g. "Init:ImagePullBackOff").
         failing=$(kubectl get pods -n "$ns" --no-headers 2>/dev/null \
             | awk 'index($3,"ImagePullBackOff") || index($3,"ErrImagePull") {print $1}' \
             | grep -E 'operator-[a-z0-9]+-[a-z0-9]+$' || true)
@@ -311,7 +330,7 @@ function wait_and_patch_operator_pods() {
         if [[ -z "$failing" ]]; then
             (( stable++ ))
             if (( stable >= stable_needed )); then
-                info "[dev] No more operator pods in ImagePullBackOff — patching complete."
+                info "[dev] No operator pods in ImagePullBackOff for ${stable_needed} consecutive polls — patching complete."
                 return 0
             fi
         else
@@ -327,18 +346,32 @@ function wait_and_patch_operator_pods() {
     warning "[dev] wait_and_patch_operator_pods timed out after ${max_wait}s; some pods may still need manual patching."
 }
 
-# Function that patches the csv with the cp.stg.icr.io image
+# Function that patches the csv with the preprod.icr.io image
 # THIS FUNCTION IS ONLY USED FOR DEV MODE
 function patch_csv() {
     local csv_prefix=$1
     local namespace=$2
-    local head_to_fetch=${3:-"head -n 1"}
+    local head_to_fetch=${3:-"sort -V | tail -n 1"}
     local max_retries=20
     local retry_delay=20
+    local target_csv_version="${CP4BA_CSV_VERSION//v/}"
+    if [[ -z "$target_csv_version" ]]; then
+        target_csv_version="${CP4BA_RELEASE_BASE}"
+    fi
 
     # Function to find a CSV that starts with the given prefix
     function get_csv_by_prefix() {
-        ${CLI_CMD} get csv -n "$namespace" --no-headers -o custom-columns=":metadata.name" | grep -E "^$csv_prefix" | eval "$head_to_fetch"
+        local csv_list
+        csv_list=$(${CLI_CMD} get csv -n "$namespace" --no-headers -o custom-columns=":metadata.name" | grep -E "^$csv_prefix")
+        if [[ -n "$target_csv_version" ]]; then
+            local version_match
+            version_match=$(echo "$csv_list" | grep -E "\\.v${target_csv_version}([.-]|$)" | sort -V | tail -n 1)
+            if [[ -n "$version_match" ]]; then
+                echo "$version_match"
+                return 0
+            fi
+        fi
+        echo "$csv_list" | eval "$head_to_fetch"
     }
     # Check if the CSV exists, retry up to max_retries times
     
@@ -350,11 +383,11 @@ function patch_csv() {
         fi
 
         if [[ "$i" -eq "$max_retries" ]]; then
-            error "CSV $csv_name not found after $max_retries attempts. Exiting..."
-            exit 1
+            warning "CSV with prefix '$csv_prefix' not found after $max_retries attempts. Skipping patch for this operator..."
+            return 0
         fi
 
-        echo "CSV $csv_name not found. Retrying in $retry_delay seconds... ($i/$max_retries)"
+        echo "CSV $csv_prefix not found. Retrying in $retry_delay seconds... ($i/$max_retries)"
         sleep "$retry_delay"
     done
 
@@ -366,8 +399,31 @@ function patch_csv() {
         exit 1
     fi
 
-    # Transform the image path
-    updated_image=$(echo "$image" | sed -E 's|^icr.io/cpopen/|cp.stg.icr.io/cp/|')
+    # Transform the image path based on runtime mode.
+    #
+    # IMPORTANT: OLM bundles pin images with SHA digests
+    # (e.g. icr.io/cpopen/icp4a-workflow-ps-operator@sha256:835ab6b5...).
+    # Simply swapping the registry prefix keeps the digest, which does NOT
+    # exist on preprod/staging registries and causes NotFound pull failures.
+    # We must strip the digest and rebuild the image reference with the version
+    # tag (e.g. preprod.icr.io/cpopen/icp4a-workflow-ps-operator:25.0.0-IF007).
+    operator_name=$(echo "$image" | sed -E 's|.*/([^/:@]+)[@:].*|\1|')
+    if [[ "$RUNTIME_MODE" == "latest" ]]; then
+        # For latest mode: BAW-family operators use icr.io/cp4ba-baw; icp4a-operator
+        # uses icr.io/cp4ba-operate/operators; everything else uses preprod with version tag.
+        if [[ "$csv_prefix" == "ibm-cp4a-operator" ]]; then
+            updated_image="icr.io/cp4ba-operate/operators/${operator_name}:latest"
+        elif [[ "$csv_prefix" == "ibm-cp4a-wfps-operator" || "$csv_prefix" == "ibm-pfs-operator" || "$csv_prefix" == "ibm-workflow-operator" ]]; then
+            updated_image="icr.io/cp4ba-baw/${operator_name}:latest"
+        else
+            updated_image="preprod.icr.io/cpopen/${operator_name}:${CP4BA_RELEASE_BASE}-${CP4BA_PATCH_VERSION}"
+        fi
+    else
+        # For dev mode: always use preprod.icr.io/cpopen with the explicit version tag.
+        # Do NOT just swap the registry prefix — SHA digests from the production catalog
+        # bundle do not exist on preprod and will cause NotFound pull failures.
+        updated_image="preprod.icr.io/cpopen/${operator_name}:${CP4BA_RELEASE_BASE}-${CP4BA_PATCH_VERSION}"
+    fi
     #if [[ "$csv_name" == "ibm-ba-insights-engine-operator"* ]]; then
     #    ${CLI_CMD} scale deployment $(${CLI_CMD} get deployments -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | grep '^ibm-bai-insights-engine-operator') --replicas=0
     #fi
@@ -384,31 +440,85 @@ function patch_csv() {
       ${CLI_CMD} patch csv "$csv_name" -n "$namespace" --type='json' -p="[{'op': 'replace', 'path': '/spec/install/spec/deployments/0/spec/template/spec/initContainers/0/image', 'value': '$updated_image'}]"
     fi
 
-    #Patch the CSV with the image pull secret which has the staging credentials	
-    ${CLI_CMD} patch csv "$csv_name" -n "$namespace" --type='json' -p="[	
-    {	
-        \"op\": \"add\",	
-        \"path\": \"/spec/install/spec/deployments/0/spec/template/spec/imagePullSecrets\",	
-        \"value\": [	
-        {	
-            \"name\": \"ibm-entitlement-key\"
-        },
+    # Patch the containerImage annotation if it exists.
+    # Use updated_image (already digest-stripped, version-tagged) rather than
+    # a regex swap so the annotation doesn't keep the SHA from the bundle.
+    containerImageAnnotation=$(${CLI_CMD} get csv "$csv_name" -n "$namespace" -o jsonpath='{.metadata.annotations.containerImage}' 2>/dev/null)
+    if [[ -n "$containerImageAnnotation" ]]; then
+        ${CLI_CMD} annotate csv "$csv_name" -n "$namespace" containerImage="$updated_image" --overwrite
+    fi
+
+    #Patch the CSV with the image pull secret which has the staging credentials
+    ${CLI_CMD} patch csv "$csv_name" -n "$namespace" --type='json' -p="[
+    {
+        \"op\": \"add\",
+        \"path\": \"/spec/install/spec/deployments/0/spec/template/spec/imagePullSecrets\",
+        \"value\": [
         {
-            \"name\": \"ibm-staging-entitlement-key\"
+            \"name\": \"ibm-entitlement-key\"
         }
-        ]	
-    }	
+        ]
+    }
     ]"
 
-    ${CLI_CMD} delete deployment $csv_prefix
+    # Patch the live deployment's pod template directly (both main container and
+    # init container).
+    # DO NOT use "delete deployment" — that signals OLM to reconcile the CSV,
+    # re-applying the original catalog bundle spec and reverting our image patch.
+    #
+    # After a force-upgrade OLM creates the deployment asynchronously; wait up
+    # to 90s for it to appear before patching so we don't silently skip it.
+    local deploy_wait=0
+    while (( deploy_wait < 90 )); do
+        if ${CLI_CMD} get deployment "$csv_prefix" -n "$namespace" >/dev/null 2>&1; then
+            break
+        fi
+        sleep 5
+        (( deploy_wait += 5 ))
+    done
+
+    ${CLI_CMD} patch deployment "$csv_prefix" -n "$namespace" --type='json' \
+        -p="[{'op': 'replace', 'path': '/spec/template/spec/containers/0/image', 'value': '$updated_image'}]" \
+        2>/dev/null || true
+    # Patch init container image if one exists on the live deployment
+    init_img=$(${CLI_CMD} get deployment "$csv_prefix" -n "$namespace" \
+        -o jsonpath='{.spec.template.spec.initContainers[0].image}' 2>/dev/null || true)
+    if [[ -n "$init_img" ]]; then
+        ${CLI_CMD} patch deployment "$csv_prefix" -n "$namespace" --type='json' \
+            -p="[{'op': 'replace', 'path': '/spec/template/spec/initContainers/0/image', 'value': '$updated_image'}]" \
+            2>/dev/null || true
+    fi
+
+    # A rolling update won't evict a pod that is already stuck in
+    # Init:ImagePullBackOff — Kubernetes waits for the replacement pod to
+    # become Ready before terminating the old one, creating a deadlock.
+    # Delete only the stuck pods belonging to this deployment so the
+    # ReplicaSet immediately creates fresh pods from the patched spec.
+    # We target pods by the pod-template-hash label to avoid touching
+    # unrelated pods.
+    stuck_pods=$(${CLI_CMD} get pods -n "$namespace" --no-headers \
+        -l "name=${csv_prefix}" \
+        2>/dev/null \
+        | awk 'index($3,"ImagePullBackOff") || index($3,"ErrImagePull") || index($3,"Init:") {print $1}' \
+        || true)
+    if [[ -n "$stuck_pods" ]]; then
+        info "Deleting stuck pods for $csv_prefix to force immediate restart with patched image: $stuck_pods"
+        echo "$stuck_pods" | xargs ${CLI_CMD} delete pod -n "$namespace" --ignore-not-found 2>/dev/null || true
+    fi
     success "The $csv_name CSV has been patched successfully!"
 }
 
-# Function that patches the all catalog sources with the cp.stg.icr.io image which has ImagePullBackOff
+# Function that patches the all catalog sources with the preprod.icr.io image which has ImagePullBackOff
 # THIS FUNCTION IS ONLY USED FOR DEV MODE
 function patch_catalog() {
   local catalog="$1"
   local namespace="$2"
+
+  # ibm-pg-operator-catalog is pinned to a specific SHA digest and must never be patched to staging
+  if [[ "$catalog" == "ibm-pg-operator-catalog" ]]; then
+    info "Skipping staging patch for $catalog (SHA-pinned image)"
+    return 0
+  fi
 
   # Get current image
   current_image=$(kubectl get catalogsource "$catalog" -n "$namespace" -o jsonpath="{.spec.image}")
@@ -416,7 +526,7 @@ function patch_catalog() {
     echo "Failed to get current image for $catalog"
   else
       # Transform the image path
-    new_image=$(echo "$current_image" | sed -E 's|^icr.io/cpopen/|cp.stg.icr.io/cp/|')
+    new_image=$(echo "$current_image" | sed -E 's|^icr.io/cpopen/|preprod.icr.io/cpopen/|')
 
     # Patch catalog with new image
     kubectl patch catalogsource "$catalog" \

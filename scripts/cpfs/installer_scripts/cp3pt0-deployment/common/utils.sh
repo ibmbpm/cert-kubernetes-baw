@@ -564,7 +564,7 @@ function patch_csv() {
     local retry_delay=20
     # Function to find a CSV that starts with the given prefix
     function get_csv_by_prefix() {
-        ${OC} get csv -n "$namespace" --no-headers -o custom-columns=":metadata.name" | grep -E "^$csv_prefix" | sed -n '2p'
+        ${OC} get csv -n "$namespace" --no-headers -o custom-columns=":metadata.name" | grep -E "^$csv_prefix" | head -n 1
     }
     # Check if the CSV exists, retry up to max_retries times
 
@@ -592,7 +592,7 @@ function patch_csv() {
         msg "The $csv_name CSV not patched!"
     else
         # Transform the image path
-        updated_image=$(echo "$image" | sed -E 's|^icr.io/cpopen/|cp.stg.icr.io/cp/|')
+        updated_image=$(echo "$image" | sed -E 's|^icr.io/cpopen/|preprod.icr.io/cpopen/|')
         #if [[ "$csv_name" == "ibm-ba-insights-engine-operator"* ]]; then
         #    ${OC} scale deployment $(${OC} get deployments -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | grep '^ibm-bai-insights-engine-operator') --replicas=0
         #fi
@@ -625,7 +625,12 @@ function patch_csv() {
         }
         ]"
 
-        ${OC} delete deployment $csv_prefix
+        # wfps/ads/insights-engine operators use a -controller-manager deployment name
+        if [[ "$csv_prefix" == "ibm-cp4a-wfps-operator" || "$csv_prefix" == "ibm-ads-operator" || "$csv_prefix" == "ibm-insights-engine-operator" ]]; then
+            ${OC} delete deployment ${csv_prefix}-controller-manager 2>/dev/null || ${OC} delete deployment ${csv_prefix} 2>/dev/null || true
+        else
+            ${OC} delete deployment $csv_prefix 2>/dev/null || true
+        fi
         success "The $csv_name CSV has been patched successfully!"
     fi
 }
@@ -637,7 +642,7 @@ function patch_failed_operator_pods() {
     local timeout=180  # 3 minutes in seconds
 
     while true; do
-        pods=$(kubectl get pods -n "$ns" --no-headers | awk 'index($3,"ImagePullBackOff") || index($3,"Pending") {print $1}')
+        pods=$(kubectl get pods -n "$ns" --no-headers | awk 'index($3,"ImagePullBackOff") || index($3,"ErrImagePull") || index($3,"Init:ImagePullBackOff") || index($3,"Init:ErrImagePull") || index($3,"Pending") {print $1}')
 
         operator_problematic=0
         for pod in $pods; do

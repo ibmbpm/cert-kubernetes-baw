@@ -37,12 +37,12 @@ OLM_VERSION=v0.32.0
 #Licensing service related variables that required during the creation of subscription and the checks.
 # NEED TO BE UPDATED WHEN WE UPDATE THE VERSIONS
 LICENSING_SERVICE_CHANNEL=v4.2
-LICENSING_SERVICE_TARGET_VERSION="4.2.24"
+LICENSING_SERVICE_TARGET_VERSION="4.2.25"
 
 #Cert Manager related variables that required during the creation of subscription and the checks.
 # NEED TO BE UPDATED WHEN WE UPDATE THE VERSIONS
 CERT_MANAGER_CHANNEL=v4.2
-CERT_MANAGER_TARGET_VERSION="4.2.23"
+CERT_MANAGER_TARGET_VERSION="4.2.24"
 
 # CATALOG SOURCE file name
 CATALOG_SOURCE_FILENAME=${PARENT_DIR}/descriptors/op-olm/catalog_source.yaml
@@ -75,6 +75,7 @@ PREREQUISITES_FOLDER=${CUR_DIR}/baw-prerequisites/project/$1
 PREREQUISITES_FOLDER_BAK=${CUR_DIR}/baw-prerequisites-backup/project/$1
 PROPERTY_FILE_FOLDER=${PREREQUISITES_FOLDER}/propertyfile
 GENERATED_INGRESS_FILE_FOLDER=${PREREQUISITES_FOLDER}/ingress_template
+GENERATED_GATEWAY_API_FILE_FOLDER=${PREREQUISITES_FOLDER}/gateway_api_template
 PROPERTY_FILE_FOLDER_BAK=${PREREQUISITES_FOLDER_BAK}/propertyfile
 CREATE_SECRET_SCRIPT_FILE=$PREREQUISITES_FOLDER/create_secret.sh
 
@@ -206,34 +207,34 @@ LDAP_SECRET_FILE=${SECRET_FILE_FOLDER}/ldap-bind-secret.yaml
 # Release/Patch version for CP4BA
 # CP4BA_RELEASE_BASE is for fetch content/foundation operator pod, only need to change for major release.
 CP4BA_RELEASE_BASE="25.0.0"
-BAW_PATCH_VERSION="IF006"
+BAW_PATCH_VERSION="IF007"
 # CP4BA_RELEASE_BASE_MAJOR_VERSION is used in certain checks where we used to hardcode to see if a upgrade is not ifix to ifix,change this only for major release
 CP4BA_RELEASE_BASE_MAJOR_VERSION="25.0"
-CP4BA_PATCH_VERSION="IF006"
+CP4BA_PATCH_VERSION="IF007"
 # CP4BA_CSV_VERSION is for checking CP4BA operator upgrade status, need to update for each IFIX
-CP4BA_CSV_VERSION="v25.0.6"
+CP4BA_CSV_VERSION="v25.0.7"
 # CP4BA_CHANNEL_VERSION is for switch CP4BA operator upgrade status, need to update for major release
 CP4BA_CHANNEL_VERSION="v25.0"
 # CS_OPERATOR_VERSION is for checking CPFS operator upgrade status, need to update for each IFIX
-CS_OPERATOR_VERSION="v4.19.2"
+CS_OPERATOR_VERSION="v4.19.3"
 # CS_CHANNEL_VERSION is for for CPFS script -c option, need to update for each IFIX
 CS_CHANNEL_VERSION="v4.19"
 # CS CHANNEL VERSION that is used in the KC
 CS_CHANNEL_KC="4.x_cd"
 # CERT_LICENSE_OPERATOR_VERSION is for checking IBM cert-manager/licensing operator upgrade status, need to update for each IFIX
-CERT_LICENSE_OPERATOR_VERSION="v4.2.24"
+CERT_LICENSE_OPERATOR_VERSION="v4.2.25"
 # CERT_LICENSE_CHANNEL_VERSION is for for IBM cert-manager/licensing script -c option, need to update for each IFIX
 CERT_LICENSE_CHANNEL_VERSION="v4.2"
 # CS_CATALOG_VERSION is for CPFS script -s option, need to update for each IFIX
 CS_CATALOG_VERSION="ibm-cs-install-catalog-v4-19-0"
 # ZEN_OPERATOR_VERSION is for checking ZenService operator upgrade status, need to update for each IFIX
-ZEN_OPERATOR_VERSION="v6.10.3"
+ZEN_OPERATOR_VERSION="v6.10.7"
 # BTS_CHANNEL_VERSION is for for BTS, need to update for each IFIX
 BTS_CHANNEL_VERSION="v3.35"
-# BTS_CATALOG_VERSION is for BTS 3.35.13.
+# BTS_CATALOG_VERSION is for BTS 3.35.14.
 BTS_CATALOG_VERSION="ibm-bts-operator-catalog-v3-35"
 # REQUIREDVER_BTS is for checking bts operator upgrade status before run removal_iaf.sh, need to update for each IFIX
-REQUIREDVER_BTS="3.35.13"
+REQUIREDVER_BTS="3.35.14"
 # REQUIREDVER_POSTGRESQL is for checking postgresql operator upgrade status before run removal_iaf.sh, need to update for each IFIX
 REQUIREDVER_POSTGRESQL="1.28.4"
 # EVENTS_OPERATOR_VERSION is for checking IBM Events operator upgrade status, need to update for each IFIX
@@ -281,7 +282,7 @@ CNPG_CLUSTER_TEMPLATE="${PARENT_DIR}/descriptors/cnpg/cnpg-cluster-postgres-cp4b
 # CNPG operator subscription template and version
 CNPG_OPERATOR_SUBSCRIPTION_TEMPLATE="${PARENT_DIR}/descriptors/cnpg/cnpg-operator-subscription-template.yaml"
 CNPG_OPERATOR_CHANNEL="v28"
-CNPG_OPERATOR_CSV_VERSION="ibm-pg-operator.v28.4.0"
+CNPG_OPERATOR_CSV_VERSION="ibm-pg-operator.v28.4.3"
 
 # Becomes true if any SSL certificate validation fails (Used in the validate_ssl_certificates function and it's helper functions)
 SSL_CERT_ERROR_TAG=false
@@ -1195,7 +1196,7 @@ function update_repository_and_tags(){
         tag_path="$component_path.image.tag"
     fi
     repo_value=$(${YQ_CMD} r ${BAW_S_FC_CR} $repository_path || echo "")
-    updated_value=$(echo "$repo_value" | sed 's|cp.icr.io/cp|cp.stg.icr.io/cp|')
+    updated_value=$(echo "$repo_value" | sed 's|cp.icr.io/cp|preprod.icr.io/cp|')
     ${YQ_CMD} w -i "$BAW_PATTERN_FILE_TMP" "$repository_path" "\"$updated_value\""
     ${YQ_CMD} w -i ${BAW_PATTERN_FILE_TMP} "$tag_path" "\"$CURRENT_SPRINT_TAG\""
 
@@ -1444,81 +1445,624 @@ function retrieve_network_details(){
 function patch_strimzi_podset(){
     local operator_namespace=$1
     local services_namespace=$2
+    local entitlement_key=$3
+    # Use a variable to detect if the connection point creation passed
+    connection_point_secret_creation="false"
 
-    echo "Checking ibm-events-operator subscription channel..."
-    # Check if the subscription exists
-    events_operator_subscription_exists=$(${CLI_CMD} get subscription ibm-events-operator -n $operator_namespace -o name --no-headers 2>/dev/null || echo "")
-
-    if [[ -z "$events_operator_subscription_exists" ]]; then
-        echo "Subscription 'ibm-events-operator' not found, skipping"
-        strimzi_patched=true
-        return
+    if ${CLI_CMD} get secret "$secret_name" -n "${services_namespace}" >/dev/null 2>&1; then
+        success "Secret $secret_name already exists in namespace $services_namespace, skipping recreation."
+        connection_point_secret_creation="true"
+        return 0
     fi
-
-    # Get the subscription channel
-    events_operator_channel=$(${CLI_CMD} get subscription ibm-events-operator -n $operator_namespace -o yaml | ${YQ_CMD} r - 'spec.channel')
-
-    echo "Current channel: $events_operator_channel"
-
-    #if [[ "$events_operator_channel" =~ ^v5\.[3-9]$ || "$events_operator_channel" =~ ^v[6-9] || "$events_operator_channel" =~ ^v[1-9][0-9] ]]; then
-    #    # This handles v5.3-v5.9, v6-v9, and v10+ versions
-    #    echo "Channel is $events_operator_channel (v5.3 or newer), setting patch flag to true"
-    #    strimzi_patched=true
-    #    return 0
-    #fi
-    # Check if channel is v5.2
-    if [[ "$events_operator_channel" == "v5.2" ]]; then
-        echo "Channel is v5.2, proceeding with annotation update..."
-
-        # Find the operator pod that starts with ibm-events-operator-v5.2
-        events_operator_pod=$(${CLI_CMD} get pods --no-headers -o custom-columns=":metadata.name" | grep "^ibm-events-operator-v5.2" || echo "")
-
-        if [[ -z "$events_operator_pod" ]]; then
-            echo "'ibm-events-operator-v5.2' pod is not found"
-            return
-        fi
-
-        echo "Found operator pod: $events_operator_pod"
-
-        # Check if the pod is in Ready state
-        events_operator_pod_ready=$(${CLI_CMD} get pod "$events_operator_pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
-
-        if [[ "$events_operator_pod_ready" != "True" ]]; then
-            echo "Operator pod '$events_operator_pod' is not in Ready state"
-            return
-        fi
-
-        # Get the StrimziPodSet resource
-        kafka_podset_exists=$(${CLI_CMD} get strimzipodset iaf-system-kafka -n $services_namespace -o name --no-headers 2>/dev/null || echo "")
-
-        if [[ -z "$kafka_podset_exists" ]]; then
-            echo "StrimziPodSet 'iaf-system-kafka' not found"
-            return
-        fi
-
-        echo "Found StrimziPodSet 'iaf-system-kafka'"
-
-        # Get the current kafka version from the annotation
-        kafka_annotation_value=$(${CLI_CMD} get strimzipodset iaf-system-kafka -n $services_namespace -o yaml | ${YQ_CMD} r - 'metadata.annotations[strimzi.io/kafka-version]')
-
-        if [[ -z "$kafka_annotation_value" || "$kafka_annotation_value" == "null" ]]; then
-            strimzi_patched=true
-            return
-        fi
-
-        echo "Current kafka version: $kafka_annotation_value"
-
-        # Apply the patch directly
-        echo "Applying patch to update annotations..."
-        ${CLI_CMD} patch strimzipodset iaf-system-kafka -n $services_namespace --type=merge -p "{\"metadata\":{\"annotations\":{\"strimzi.io/kafka-version\":null,\"ibmevents.ibm.com/kafka-version\":\"$kafka_annotation_value\"}}}"
-
-        echo "Successfully updated annotations:"
-        echo "- Removed: strimzi.io/kafka-version"
-        echo "- Added: ibmevents.ibm.com/kafka-version: $kafka_annotation_value"
-        strimzi_patched=true
+    
+    info "Creating the IBM usage metering secret using the Entitlement key which will be used for configuring the connection point in the project $services_namespace..."
+    echo
+    
+    if ${CLI_CMD} create secret generic "$secret_name" \
+        --from-literal="token=$entitlement_key" \
+        -n "$services_namespace"; then
+        success "Secret $secret_name has been successfully created"
+        connection_point_secret_creation="true"
     else
-        echo "Events operator is not at channel v5.2"
+        fail "Failed to create secret $secret_name."
     fi
+        
+}
+# Function to patch UMS subscription with new channel
+function patch_ums_subscription() {
+    local operator_namespace=$1
+    local channel=$2
+    local catalog_namespace=$3
+    
+    # Find subscription with "ibm-usage-metering" in the name
+    local subscription_name=$(${CLI_CMD} get subscription -n "$operator_namespace" --no-headers 2>/dev/null | grep "ibm-usage-metering" | awk '{print $1}' | head -n 1)
+    
+    if [ -z "$subscription_name" ]; then
+        error "No subscription containing 'ibm-usage-metering' found in namespace '$operator_namespace'"
+        return 1
+    fi
+    
+    info "Found subscription: '$subscription_name'"
+    info "Patching subscription with channel '$channel'..."
+    ${CLI_CMD} patch subscription "$subscription_name" -n "$operator_namespace" \
+        --type='json' \
+        -p="[{'op': 'replace', 'path': '/spec/channel', 'value': '$channel'}]"
+    
+    if [ $? -eq 0 ]; then
+        success "Subscription '$subscription_name' patched successfully with channel '$channel'"
+    else
+        error "Failed to patch subscription '$subscription_name'"
+        return 1
+    fi
+    
+    info "Patching subscription with sourcenamespace '$catalog_namespace'..."
+    ${CLI_CMD} patch subscription "$subscription_name" -n "$operator_namespace" \
+        --type='json' \
+        -p="[{'op': 'replace', 'path': '/spec/sourceNamespace', 'value': '$catalog_namespace'}]"
+    
+    if [ $? -eq 0 ]; then
+        success "Subscription '$subscription_name' patched successfully with sourcenamespace '$catalog_namespace'"
+        return 0
+    else
+        error "Failed to patch subscription '$subscription_name'"
+        return 1
+    fi
+}
+
+# Function to extract entitlement key password from a dockerconfigjson secret.
+#
+# Lookup order:
+#   1. Secret passed in as $1 in the namespace passed in as $2
+#   2. pull-secret in openshift-config namespace
+#
+# Registry lookup order inside the dockerconfigjson:
+#   1. cp.icr.io
+#   2. preprod.icr.io
+#
+# The function reads the registry "auth" field, decodes it from base64,
+# and extracts the password/token portion from the "username:password" value.
+#
+# Arguments:
+#   $1 - secret name to check first, typically ibm-entitlement-key
+#   $2 - namespace where the secret should exist
+#
+# Output:
+#   Sets global variable: entitlement_key
+#
+# Return:
+#   0 on success
+#   1 if the entitlement key could not be extracted
+function get_entitlement_key_from_secret() {
+    local secret_name="$1"
+    local namespace="$2"
+    local dockerconfigjson=""
+    local auth_value=""
+    local decoded_auth=""
+    local source_secret_name=""
+    local source_namespace=""
+
+    info "Extracting entitlement key from secret '$secret_name' in namespace '$namespace'..."
+
+    # Step 1: Check whether the requested secret exists in the provided namespace.
+    # If it exists, use it as the primary source.
+    if ${CLI_CMD} get secret "$secret_name" -n "$namespace" &>/dev/null; then
+        source_secret_name="$secret_name"
+        source_namespace="$namespace"
+        info "Found secret '$source_secret_name' in namespace '$source_namespace'"
+    else
+        warning "Secret '$secret_name' not found in namespace '$namespace'. Checking 'pull-secret' in namespace 'openshift-config'..."
+
+        # Step 2: If the original secret is not present, fall back to the cluster pull-secret.
+        if ${CLI_CMD} get secret pull-secret -n openshift-config &>/dev/null; then
+            source_secret_name="pull-secret"
+            source_namespace="openshift-config"
+            info "Found fallback secret '$source_secret_name' in namespace '$source_namespace'"
+        else
+            error "Neither secret '$secret_name' in namespace '$namespace' nor secret 'pull-secret' in namespace 'openshift-config' was found. Failed to extract the entitlement-key from the cluster."
+            return 1
+        fi
+    fi
+
+    # Step 3: Extract and decode the dockerconfigjson payload from the selected secret.
+    dockerconfigjson=$(${CLI_CMD} get secret "$source_secret_name" -n "$source_namespace" -o yaml | \
+        "${YQ_CMD}" read - 'data[.dockerconfigjson]' | \
+        ${BASE64_DECODE})
+
+    if [[ -z "$dockerconfigjson" ]] || [[ "$dockerconfigjson" == "null" ]]; then
+        error "Failed to extract the entitlement-key from secret '$source_secret_name' in namespace '$source_namespace'."
+        return 1
+    fi
+
+    # Step 4: Try cp.icr.io first by reading the auth field.
+    auth_value=$(printf '%s' "$dockerconfigjson" | "${YQ_CMD}" read - 'auths."cp.icr.io".auth')
+
+    # Step 5: If cp.icr.io is not present, try preprod.icr.io.
+    if [[ -z "$auth_value" ]] || [[ "$auth_value" == "null" ]]; then
+        auth_value=$(printf '%s' "$dockerconfigjson" | "${YQ_CMD}" read - 'auths."preprod.icr.io".auth')
+    fi
+
+    # Step 6: If both registry auth entries are missing, handle it the same as empty password.
+    if [[ -z "$auth_value" ]] || [[ "$auth_value" == "null" ]]; then
+        error "Failed to extract password from dockerconfigjson (tried cp.icr.io and preprod.icr.io)"
+        return 1
+    fi
+
+    # Step 7: Decode the auth entry. It should be in the form username:password
+    decoded_auth=$(printf '%s' "$auth_value" | ${BASE64_DECODE})
+
+    if [[ -z "$decoded_auth" ]] || [[ "$decoded_auth" == "null" ]]; then
+        error "Failed to decode auth field from dockerconfigjson"
+        return 1
+    fi
+
+    # Step 8: Extract the password/token portion after the first colon.
+    entitlement_key=$(printf '%s' "$decoded_auth" | sed 's/^[^:]*://')
+
+    # Step 9: If the extracted password is empty, handle it as failure.
+    if [[ -z "$entitlement_key" ]] || [[ "$entitlement_key" == "$decoded_auth" ]]; then
+        error "Failed to extract password from decoded auth field"
+        return 1
+    fi
+
+    return 0
+}
+
+# Function to fix BAW database client TLS secrets (operator-generated)
+function fix_baw_db_client_tls_secrets() {
+    local namespace="$1"
+    
+    info "Checking for BAW database client TLS secrets that need to be fixed in namespace: $namespace"
+    echo
+    
+    # Find all secrets that match the pattern for BAW DB client TLS
+    # Pattern: *-baw-db-client-tls or similar operator-generated secrets
+    local baw_db_secrets=$(${CLI_CMD} get secrets -n "$namespace" -o json 2>/dev/null | \
+        jq -r '.items[] | select(.metadata.name | test("baw.*db.*client.*tls|bawins.*db.*tls")) | .metadata.name' 2>/dev/null)
+    
+    if [[ -z "$baw_db_secrets" ]]; then
+        info "No BAW database client TLS secrets found in namespace '$namespace'"
+        info "Searching for any secrets with 'tls.p8' key..."
+        
+        # Broader search for any secret with tls.p8
+        baw_db_secrets=$(${CLI_CMD} get secrets -n "$namespace" -o json 2>/dev/null | \
+            jq -r '.items[] | select(.data."tls.p8" != null and .data."tls.key" == null) | .metadata.name' 2>/dev/null)
+        
+        if [[ -z "$baw_db_secrets" ]]; then
+            success "No secrets found with 'tls.p8' that are missing 'tls.key'. No fixes needed."
+            return 0
+        else
+            warning "Found secrets with 'tls.p8' but missing 'tls.key':"
+            echo "$baw_db_secrets"
+            echo
+        fi
+    fi
+    
+    local secrets_fixed=0
+    local secrets_skipped=0
+    
+    while IFS= read -r secret_name; do
+        if [[ -z "$secret_name" ]]; then
+            continue
+        fi
+        
+        info "Processing secret: $secret_name"
+        
+        # Check if secret has tls.p8
+        local has_tls_p8=$(${CLI_CMD} get secret "$secret_name" -n "$namespace" -o jsonpath='{.data.tls\.p8}' 2>/dev/null)
+        
+        # Check if secret already has tls.key
+        local has_tls_key=$(${CLI_CMD} get secret "$secret_name" -n "$namespace" -o jsonpath='{.data.tls\.key}' 2>/dev/null)
+        
+        if [[ -n "$has_tls_p8" && -z "$has_tls_key" ]]; then
+            warning "Secret '$secret_name' has 'tls.p8' but missing 'tls.key'"
+            info "Adding 'tls.key' with the same content as 'tls.p8'..."
+            
+            # Patch the secret to add tls.key with the same value as tls.p8
+            ${CLI_CMD} patch secret "$secret_name" -n "$namespace" --type=json -p="[
+                {\"op\": \"add\", \"path\": \"/data/tls.key\", \"value\": \"$has_tls_p8\"}
+            ]" 2>/dev/null
+            
+            if [[ $? -eq 0 ]]; then
+                success "Successfully added 'tls.key' to secret '$secret_name'"
+                secrets_fixed=$((secrets_fixed + 1))
+            else
+                error "Failed to patch secret '$secret_name'"
+            fi
+        elif [[ -n "$has_tls_key" && -n "$has_tls_p8" ]]; then
+            info "Secret '$secret_name' already has both 'tls.key' and 'tls.p8'. No changes needed."
+            secrets_skipped=$((secrets_skipped + 1))
+        elif [[ -z "$has_tls_p8" ]]; then
+            info "Secret '$secret_name' does not have 'tls.p8'. Skipping."
+            secrets_skipped=$((secrets_skipped + 1))
+        fi
+        echo
+    done <<< "$baw_db_secrets"
+    
+    echo
+    if [[ $secrets_fixed -gt 0 ]]; then
+        success "Fixed $secrets_fixed BAW database client TLS secret(s)"
+    elif [[ $secrets_skipped -gt 0 ]]; then
+        success "All $secrets_skipped secret(s) already have the correct format. No fixes needed."
+    else
+        info "No secrets were processed."
+    fi
+    
+    return 0
+}
+
+
+# Function to process and apply IBMServiceMeterDefinition YAMLs
+# Parameters:
+#   $1 - namespace
+#   $2 - file location (directory containing YAML files)
+# https://jsw.ibm.com/browse/DBACLD-216413
+function apply_service_meter_definitions() {
+    local namespace="$1"
+    local file_location="$2"
+    
+    
+    if [[ -z "$file_location" ]]; then
+        error "File location parameter is required"
+        return 1
+    fi
+    
+    if [[ ! -d "$file_location" ]]; then
+        error "Directory '$file_location' does not exist"
+        return 1
+    fi
+    
+    info "Processing IBMServiceMeterDefinition YAMLs in: $file_location"
+    info "Target namespace for the YAMLs to be applied in: $namespace"
+    
+    # Process each YAML file in the directory
+    for yaml_file in "$file_location"/*.yaml "$file_location"/*.yml; do
+        # Skip if no files match
+        [[ -e "$yaml_file" ]] || continue
+        
+        local filename=$(basename "$yaml_file")
+        
+        # Check if the file is of kind IBMServiceMeterDefinition
+        local kind=$("${YQ_CMD}" read "$yaml_file" 'kind' 2>/dev/null)
+        
+        if [[ "$kind" != "IBMServiceMeterDefinition" ]]; then
+            #echo "Skipping $filename - not an IBMServiceMeterDefinition (kind: $kind)"
+            continue
+        fi
+        
+        # Create a temporary file for modifications
+        local temp_file="${TEMP_FOLDER}/${filename}"
+        cp "$yaml_file" "$temp_file"
+        
+        # Update namespace
+        "${YQ_CMD}" write -i "$temp_file" "metadata.namespace" "$namespace"
+        
+        # If flag is set, rename componentId to productId and componentName to productName
+        # This is a temporary block that will be removed once UMS pushes a fix in their next release
+        #if [[ "$RENAME_COMPONENT_FIELDS" == "true" ]]; then
+        #
+        #    # Check if componentId exists directly under data and rename to productId
+        #    local component_id=$("${YQ_CMD}" read "$temp_file" 'spec.data.componentId' 2>/dev/null)
+        #    if [[ "$component_id" != "null" && -n "$component_id" ]]; then
+        #        "${YQ_CMD}" write -i "$temp_file" "spec.data.productId" "$component_id"
+        #        "${YQ_CMD}" delete -i "$temp_file" "spec.data.componentId"
+        #    fi
+
+            # Check if componentName exists directly under data and rename to productName
+        #    local component_name=$("${YQ_CMD}" read "$temp_file" 'spec.data.componentName' 2>/dev/null)
+        #    if [[ "$component_name" != "null" && -n "$component_name" ]]; then
+        #        "${YQ_CMD}" write -i "$temp_file" "spec.data.productName" "$component_name"
+        #        "${YQ_CMD}" delete -i "$temp_file" "spec.data.componentName"
+        #    fi
+            
+            # Process sources array - rename componentId and componentName in each source
+        #    local sources_count=$("${YQ_CMD}" read "$temp_file" 'spec.sources' 2>/dev/null | grep -c "^-" 2>/dev/null || echo "0")
+        #    sources_count=$(echo "$sources_count" | tr -d '[:space:]')
+        #    if [[ "$sources_count" != "0" && "$sources_count" =~ ^[0-9]+$ ]]; then
+        #        # Rename componentId to productId and componentName to productName in sources array
+        #        for ((i=0; i<sources_count; i++)); do
+        #            local comp_id=$("${YQ_CMD}" read "$temp_file" "spec.sources[$i].componentId" 2>/dev/null)
+        #            if [[ "$comp_id" != "null" && -n "$comp_id" ]]; then
+        #                "${YQ_CMD}" write -i "$temp_file" "spec.sources[$i].productId" "$comp_id"
+        #                "${YQ_CMD}" delete -i "$temp_file" "spec.sources[$i].componentId"
+        #            fi
+        #
+        #            local comp_name=$("${YQ_CMD}" read "$temp_file" "spec.sources[$i].componentName" 2>/dev/null)
+        #            if [[ "$comp_name" != "null" && -n "$comp_name" ]]; then
+        #                "${YQ_CMD}" write -i "$temp_file" "spec.sources[$i].productName" "$comp_name"
+        #                "${YQ_CMD}" delete -i "$temp_file" "spec.sources[$i].componentName"
+        #            fi
+        #        done
+        #
+        #    fi
+        #
+        #fi
+        
+        # Apply the modified YAML
+        info "  - Applying $filename to namespace $namespace"
+        if ${CLI_CMD} apply -f "$temp_file" -n "$namespace"; then
+            success "Successfully applied $filename"
+        else
+            error "Failed to apply $filename"
+        fi
+        
+        # Clean up temp file
+        rm -f "$temp_file"
+        echo ""
+    done
+    
+    success "All IBMServiceMeterDefinition Static CRs for the Usage Metering Service have been applied."
+    echo
+}
+
+
+# Function to process and apply IBMUsageMetering YAMLs. As of right now there is only 1 yaml to be applied but function can handle multiple
+# Parameters:
+#   $1 - namespace (replaces REPLACE_NAMESPACE)
+#   $2 - secret name (replaces REPLACE_SECRET_NAME)
+#   $3 - file location (directory containing YAML files)
+#   $4 - mode parameter which will tell us if the user is deploying with the dev mode. If the user did not use the dev flag, this parameter will be empty and if not the sanbox:true will be patched into the UsageMetering CR.
+# https://jsw.ibm.com/browse/DBACLD-216413
+# https://jsw.ibm.com/browse/DBACLD-225399
+function apply_usage_metering_definition () {
+    local namespace="$1"
+    local secret_name="$2"
+    local file_location="$3"
+    local mode="$4"
+    local airgap_mode="$5"
+    
+    
+    if [[ -z "$file_location" ]]; then
+        error "File location parameter is required"
+        return 1
+    fi
+    
+    if [[ ! -d "$file_location" ]]; then
+        error "Directory '$file_location' does not exist"
+        return 1
+    fi
+
+    if [[ "$mode" == "dev" ]]; then
+        info "Usage Metering mode is dev, setting sandbox=true"
+    fi
+    
+    # Create temp folder if it doesn't exist
+    mkdir -p "$TEMP_FOLDER"
+    
+    info "Processing IBMUsageMetering YAMLs in: $file_location"
+    info "Target namespace: $namespace"
+    
+    # Process each YAML file in the directory
+    for yaml_file in "$file_location"/*.yaml "$file_location"/*.yml; do
+        # Skip if no files match
+        [[ -e "$yaml_file" ]] || continue
+        
+        local filename=$(basename "$yaml_file")
+        
+        # Check if the file is of kind IBMUsageMetering
+        local kind=$("${YQ_CMD}" read "$yaml_file" 'kind' 2>/dev/null)
+        
+        if [[ "$kind" != "IBMUsageMetering" ]]; then
+            echo "Skipping $filename - not an IBMUsageMetering (kind: $kind)"
+            continue
+        fi
+        
+        
+        # Create a temporary file for modifications
+        local temp_file="${TEMP_FOLDER}/${filename}"
+        cp "$yaml_file" "$temp_file"
+        
+        # Check and replace namespace if it contains REPLACE_NAMESPACE
+        local current_namespace=$("${YQ_CMD}" read "$temp_file" 'metadata.namespace' 2>/dev/null)
+        if [[ "$current_namespace" == "REPLACE_NAMESPACE" ]]; then
+            "${YQ_CMD}" write -i "$temp_file" "metadata.namespace" "$namespace"
+        fi
+        
+        if [[ "$airgap_mode" == "true" || "$airgap_mode" == "yes" || "$airgap_mode" == "Yes" ]]; then
+            #info "Airgap mode detected, removing .spec.sender.softwareCentral from $filename"
+            "${YQ_CMD}" delete -i "$temp_file" 'spec.sender.softwareCentral'
+        else
+            # Check and replace secret name if it contains REPLACE_SECRET_NAME
+            local current_secret=$("${YQ_CMD}" read "$temp_file" 'spec.sender.softwareCentral.entitlementKeySecret' 2>/dev/null)
+            if [[ "$current_secret" == "REPLACE_SECRET_NAME" ]]; then
+                "${YQ_CMD}" write -i "$temp_file" "spec.sender.softwareCentral.entitlementKeySecret" "$secret_name"
+            fi
+
+            # If mode is dev, set sandbox to true
+            # https://jsw.ibm.com/browse/DBACLD-225399
+            if [[ "$mode" == "dev" ]]; then
+                "${YQ_CMD}" write -i "$temp_file" 'spec.sender.softwareCentral.sandbox' "true"
+            fi
+        fi
+        
+        # Apply the modified YAML
+        info "  - Applying $filename to namespace $namespace"
+        if ${CLI_CMD} apply -f "$temp_file" -n "$namespace"; then
+            success "Successfully applied $filename"
+        else
+            error "Failed to apply $filename"
+        fi
+        
+        # Clean up temp file
+        rm -f "$temp_file"
+        echo ""
+    done
+    
+    success "All IBM Usage Metering Static CRs for the Usage Metering Service have been applied."
+    echo
+}
+
+
+# Main installation function for UMS for either fresh install or upgrade
+# based on argument 3 the function is able to perform the required steps for either of those scenarios
+# $1 Operator namespace
+# $2 Services namespace
+# $3 scenario i.e fresh_install or upgrade
+# $4 entitlement_key which is the key used to generate the connection point secret
+# $5 runtime mode that tells the script if it is being used in dev mode and if so the sandbox setting is enabled
+# $6 catalog_namespace which is the namespace where the catalog source is located
+# $7 airgap_mode which indicates if this is an airgap/offline installation
+# https://jsw.ibm.com/browse/DBACLD-216413
+function install_ibm_usage_metering() {
+    local operator_namespace=$1
+    local services_namespace=$2
+    local scenario=$3
+    local entitlement_key=$4
+    local runtime_mode=$5
+    local catalog_namespace=$6
+    local airgap_mode=$7
+    local create_secret="true"
+    local create_secret_and_resources="true"
+    local connection_point_secret_creation="false"
+    echo ""
+    echo "=========================================="
+    echo "IBM Usage Metering Operator Installation"
+    echo "=========================================="
+    echo ""
+
+    # Step 1: Check if CatalogSource exists
+    if ! ${CLI_CMD} get catalogsource "$UMS_CATALOG_VERSION" -n "$catalog_namespace" &>/dev/null; then
+        error "CatalogSource '$UMS_CATALOG_VERSION' not found in namespace '$catalog_namespace'"
+        echo ""
+        return 1
+    fi
+
+    # Wait for CatalogSource to be ready
+    echo "Waiting for IBM Usage Metering Catalog Source to be ready..."
+    local timeout=300
+    local elapsed=0
+    while [ $elapsed -lt $timeout ]; do
+        local state=$(${CLI_CMD} get catalogsource "$UMS_CATALOG_VERSION" -n "$catalog_namespace" -o jsonpath='{.status.connectionState.lastObservedState}' 2>/dev/null)
+        if [ "$state" = "READY" ]; then
+            info "IBM Usage Metering Catalog Source is ready."
+            break
+        fi
+        sleep 10
+        elapsed=$((elapsed + 10))
+    done
+
+    if [ $elapsed -ge $timeout ]; then
+        error "IBM Usage Metering CatalogSource did not become ready in time."
+        exit 1
+    fi
+    echo ""
+
+
+    # Step 2: Handle Subscription based on scenario
+    if [[ "$scenario" == "fresh_install" ]]; then
+        
+        info "Creating the IBM Usage Metering Subscription..."
+        apply_subscription "$operator_namespace" "$UMS_CHANNEL_VERSION" "$UMS_CATALOG_VERSION" "$catalog_namespace"
+        echo ""
+    # For upgrade scenario we might have to apply a new subscription or patch it based on the version the user is already on.
+    elif [[ "$scenario" == "upgrade" ]]; then
+        info "Checking for existing IBM Usage Metering Subscription..."
+        
+        # Check if any subscription with "ibm-usage-metering" exists
+        local subscription_exists=$(${CLI_CMD} get subscription -n "$operator_namespace" --no-headers 2>/dev/null | grep "ibm-usage-metering" | wc -l)
+        
+        if [ "$subscription_exists" -gt 0 ]; then
+            patch_ums_subscription "$operator_namespace" "$UMS_CHANNEL_VERSION" "$catalog_namespace"
+            if [ $? -ne 0 ]; then
+                exit 1
+            fi
+        else
+            info "No IBM Usage Metering subscription found. Creating new subscription..."
+            
+            apply_subscription "$operator_namespace" "$UMS_CHANNEL_VERSION" "$UMS_CATALOG_VERSION" "$catalog_namespace"
+        fi
+        echo ""
+    fi
+
+    # Step 3: Wait for UMS operator to be ready
+    echo "Waiting for the UMS operator to be ready and in running state"
+    timeout=600
+    elapsed=0
+    while [ $elapsed -lt $timeout ]; do
+        if ${CLI_CMD} get csv -n "$operator_namespace" 2>/dev/null | grep -q "ibm-usage-metering.*Succeeded"; then
+            echo "✓ Operator is ready"
+            break
+        fi
+        sleep 10
+        elapsed=$((elapsed + 10))
+        echo "  Waiting... (${elapsed}s/${timeout}s)"
+    done
+
+    if [ $elapsed -ge $timeout ]; then
+        echo "✗ ERROR: Operator did not become ready in time"
+        return 1
+    fi
+    echo ""
+
+    # This block makes sure the UMS operator pod is running
+    timeout=300
+    elapsed=0
+    while [ $elapsed -lt $timeout ]; do
+        if ${CLI_CMD} get pods -n "$operator_namespace" -l app.kubernetes.io/name=ibm-usage-metering-operator --field-selector=status.phase=Running 2>/dev/null | grep -q Running; then
+            echo "✓ Operator pod is running"
+            break
+        fi
+        sleep 10
+        elapsed=$((elapsed + 10))
+    done
+
+    if [ $elapsed -ge $timeout ]; then
+        echo "✗ WARNING: Operator pod not running yet, but continuing..."
+    fi
+    echo ""
+
+    # This is the flag that helps modify the static CRs to apply. Right now this flag is needed but once UMS pushes a fix it can be removed
+    #RENAME_COMPONENT_FIELDS="true"
+    
+    # Step 4: Applying the service metering definition static CRs from the descriptors folder
+    apply_service_meter_definitions "$services_namespace" "$UMS_STATIC_CR_LOCATION"
+    
+    # Step 5 which is to create the the connection point secret and connection point CR
+    # Step 5(a) For airgap deployments, do not create the UMS secret and apply the UsageMetering CR without the softwareCentral section.
+    # Step 5(b) For non-airgap deployments, create the secret only when needed and only apply the CR if the secret exists or was created successfully.
+    if [[ "$airgap_mode" == "true" || "$airgap_mode" == "yes" || "$airgap_mode" == "Yes" ]]; then
+        info "Airgap mode detected. Skipping creation of secret '$UMS_CONNECTION_POINT_SECRET_NAME' and applying UsageMetering CR."
+        apply_usage_metering_definition "$services_namespace" "$UMS_CONNECTION_POINT_SECRET_NAME" "$UMS_CONNECTION_POINT_STATIC_CR_LOCATION" "$runtime_mode" "$airgap_mode"
+    else
+        if ${CLI_CMD} get secret "$UMS_CONNECTION_POINT_SECRET_NAME" -n "$services_namespace" >/dev/null 2>&1; then
+            success "UMS connection point secret '$UMS_CONNECTION_POINT_SECRET_NAME' already exists in namespace '$services_namespace', skipping the creation of the secret."
+            create_secret_and_resources="true"
+            connection_point_secret_creation="true"
+        else
+            info "UMS connection point secret '$UMS_CONNECTION_POINT_SECRET_NAME' not found in namespace '$services_namespace', the script will now proceed to creating it using the entitlement key."
+
+            # For upgrade non-airgap, if the entitlement key was not passed in, retrieve it from an existing secret.
+            if [[ -z "$entitlement_key" && "$scenario" == "upgrade" ]]; then
+                get_entitlement_key_from_secret "ibm-entitlement-key" "$services_namespace"
+                if [ $? -ne 0 ]; then
+                    warning "Failed to extract entitlement key from secret.Refer to https://www.ibm.com/docs/en/cloud-paks/cp-biz-automation/$CP4BA_RELEASE_BASE for more information on how to create the $UMS_CONNECTION_POINT_SECRET_NAME secret and the UsageMetering connection point custom resource file."
+                    create_secret_and_resources="false"
+                fi
+            fi
+
+            # For fresh install non-airgap, entitlement key is expected to be passed in. If not present, do not create the secret or CR.
+            if [[ -z "$entitlement_key" ]]; then
+                warning "[IMPORTANT]The IBM Entitlement key is not available, so the $UMS_CONNECTION_POINT_SECRET_NAME secret and the UsageMetering connection point Custom Resource file will not be created.Refer to https://www.ibm.com/docs/en/cloud-paks/cp-biz-automation/$CP4BA_RELEASE_BASE for more information on how to create the $UMS_CONNECTION_POINT_SECRET_NAME secret and the UsageMetering connection point Custom Resource file."
+                create_secret_and_resources="false"
+            fi
+        fi
+
+        # Step 6: Creating the connection point secret and UsageMetering CR only if we were able to retrieve or were passed the entitlement key
+        if [[ "$create_secret_and_resources" == "true" ]]; then
+            create_connection_point_secret "$UMS_CONNECTION_POINT_SECRET_NAME" "$services_namespace" "$entitlement_key"
+            if [[ "$connection_point_secret_creation" == "true" ]]; then
+                apply_usage_metering_definition "$services_namespace" "$UMS_CONNECTION_POINT_SECRET_NAME" "$UMS_CONNECTION_POINT_STATIC_CR_LOCATION" "$runtime_mode" "$airgap_mode"
+            else
+                warning "[IMPORTANT]Since the $UMS_CONNECTION_POINT_SECRET_NAME could not be created, the UsageMetering connection point Custom Resource file will not be created.Refer to https://www.ibm.com/docs/en/cloud-paks/cp-biz-automation/$CP4BA_RELEASE_BASE for more information on how to create the $UMS_CONNECTION_POINT_SECRET_NAME secret and the UsageMetering connection point Custom Resource file."
+            fi
+        fi
+    fi
+
+
+    echo "================================================="
+    echo "Usage Metering Operator Installation Complete!"
+    echo "================================================="
+    echo ""
+    
 }
 
 

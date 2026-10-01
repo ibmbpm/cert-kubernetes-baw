@@ -1,0 +1,787 @@
+# ================================================================================
+# Rancher/Traefik v3 Gateway API Template for IBM Business Automation Workflow
+# (BAW) Standalone — WITH OPTIONAL COMPONENTS (OpenSearch)
+# ================================================================================
+#
+# GatewayClass: traefik  (controller: traefik.io/gateway-controller)
+#
+# IMPORTANT DIFFERENCES FROM GKE TEMPLATE:
+#   - NO GCPBackendPolicy   — GKE-specific, no Traefik equivalent.
+#                             Timeouts are set on HTTPRoute rules (Traefik v3.1+).
+#   - NO HealthCheckPolicy  — GKE-specific. Traefik uses Kubernetes readiness probes.
+#                             Verify ibm-nginx readinessProbe is on :8443/diag.
+#                             OpenSearch readiness probe must NOT return 401
+#                             (unauthenticated requests return 401 from OpenSearch
+#                             security plugin — ensure probe uses a health endpoint
+#                             or bypasses auth, otherwise pods are marked unready).
+#   - NO NEG annotations    — GKE-specific. Not applicable to Traefik/Rancher.
+#   - NO NamedAddress       — GKE-specific (GCP named static IP).
+#                             Uses type:IPAddress or omitted (controller assigns).
+#   - Backend HTTPS         — Set via appProtocol:https (lowercase) on each Service port.
+#                             Applied by script (patch_services_for_https_rancher) before apply.
+#                             This tells Traefik's kubernetesGateway provider to use TLS when
+#                             connecting to backend pods via EndpointSlice pod IPs.
+#                             GKE uses appProtocol:HTTPS (uppercase) for the same purpose.
+#                             PREREQUISITE: Traefik must have --serversTransport.insecureSkipVerify=true
+#                             set globally (IBM pod certs have DNS SANs only, no IP SAN).
+#                             The script checks for this and exits if not set.
+#                             This is NOT a security gap — see full justification in
+#                             baw-generate-gateway-api-rancher.sh check_prereqs_rancher_gateway().
+#                             GKE: GCPBackendPolicy offloads backend TLS to GCP infra entirely.
+#                             NGINX Ingress: backend-protocol:HTTPS silently skips cert verify
+#                             (proxy_ssl_verify off by default — same behaviour, just implicit).
+#                             NOTE: service.serversscheme and ServersTransport CRD annotations
+#                             are silently ignored by kubernetesGateway — do NOT use those.
+#   - Session affinity      — NOT supported by standard Gateway API.
+#                             platform-auth-service MUST run as 1 replica for OIDC
+#                             flows to be reliable (script verifies and warns).
+#   - OpenSearch headless   — If opensearch Service is headless (ClusterIP: None),
+#                             Traefik cannot route to it. A non-headless wrapper Service
+#                             (SECTION 2) is created with a ClusterIP and the same pod
+#                             selector. The HTTPRoute targets this wrapper.
+#
+# This template contains:
+#   SECTION 1 — 4 cert-manager Certificates (auth, licensing, opensearch, cpd-ingress)
+#   SECTION 2 — Non-headless OpenSearch wrapper Service (required by Traefik Gateway API)
+#   SECTION 3 — Gateway (4 listeners: HTTP, HTTPS-auth, HTTPS-licensing, HTTPS-opensearch)
+#   SECTION 4 — ReferenceGrant (cross-namespace licensing)
+#   SECTION 5 — HTTPRoutes in the BAW namespace (10 routes: auth services + common-web-ui + zen catch-all)
+#   SECTION 6 — HTTPRoute in the BAW namespace (opensearch — targets wrapper service)
+#   SECTION 7 — HTTPRoute in the licensing namespace (licensing, cross-namespace)
+#   SECTION 8 — HTTP→HTTPS redirect routes (auth, opensearch, licensing)
+#   SECTION 9 — /login: Traefik IngressRoute + Middleware (query-param OIDC redirect)
+#
+# Placeholders are replaced at generation time by baw-generate-gateway-api-rancher.sh.
+#
+# ================================================================================
+
+---
+# ================================================================================
+# SECTION 1: TLS CERTIFICATES (cert-manager)
+# ================================================================================
+
+# Certificate for auth hostname (consumed by Gateway https listener)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: baw-auth-gateway-tls
+  namespace: NAMESPACE
+spec:
+  secretName: cp-console-gateway-tls-secret
+  issuerRef:
+    name: zen-tls-issuer
+    kind: Issuer
+  dnsNames:
+    - HOST
+  usages:
+    - digital signature
+    - key encipherment
+    - server auth
+
+---
+# Certificate for licensing hostname
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: licensing-gateway-tls
+  namespace: NAMESPACE
+spec:
+  secretName: licensing-gateway-tls-secret
+  issuerRef:
+    name: zen-tls-issuer
+    kind: Issuer
+  dnsNames:
+    - licensing.DOMAIN
+  usages:
+    - digital signature
+    - key encipherment
+    - server auth
+
+---
+# Certificate for OpenSearch hostname
+# opensearch-[NAMESPACE].[DOMAIN] matches the hostname pattern used on GKE
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: opensearch-gateway-tls
+  namespace: NAMESPACE
+spec:
+  secretName: opensearch-gateway-tls-secret
+  issuerRef:
+    name: zen-tls-issuer
+    kind: Issuer
+  dnsNames:
+    - opensearch-NAMESPACE.DOMAIN
+  usages:
+    - digital signature
+    - key encipherment
+    - server auth
+
+---
+# Certificate for cpd-ingress-tls-secret (consumed directly by CPD/Zen pods)
+# Previously auto-created by NGINX ingress-shim annotation on the zen-ingress
+# Ingress object. With Gateway API there is no ingress-shim, so we create it
+# explicitly here. Without this secret, the Zen UI will show TLS errors.
+# Uses CPD_HOST (<ns>-cpd.<domain>) — the hostname the Zen UI and ibm-nginx-svc serve on.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cpd-ingress-tls
+  namespace: NAMESPACE
+spec:
+  secretName: cpd-ingress-tls-secret
+  issuerRef:
+    name: zen-tls-issuer
+    kind: Issuer
+  dnsNames:
+    - CPD_HOST
+  usages:
+    - digital signature
+    - key encipherment
+    - server auth
+
+---
+# ================================================================================
+# SECTION 2: NON-HEADLESS OPENSEARCH WRAPPER SERVICE
+#
+# Traefik's kubernetesGateway provider CANNOT route to headless Services
+# (ClusterIP: None) — it requires a ClusterIP to build backend routing.
+# The OpenSearch operator creates a headless Service. This wrapper selects the
+# same pods via the OpenSearch cluster label and gives Traefik a routable ClusterIP.
+# The HTTPRoute targets this wrapper, not the headless 'opensearch' service.
+# ================================================================================
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: NAMESPACE-opensearch-svc
+  namespace: NAMESPACE
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 9200
+      protocol: TCP
+      targetPort: 9200
+      appProtocol: https
+  selector:
+    cluster.opensearch.cloudpackopen.ibm.com: opensearch
+
+---
+# ================================================================================
+# SECTION 3: GATEWAY
+#
+# Two HTTPS listeners are used for the BAW namespace:
+#   https     — hostname HOST (cp-console-<ns>.<domain>) for auth service routes
+#   https-cpd — hostname CPD_HOST (<ns>-cpd.<domain>) for the Zen/CPD catch-all route
+#
+# This mirrors the ingress split in 25.0.0: auth ingresses use cluster_address (HOST)
+# while the zen-ingress uses <ns>-cpd.<domain> (CPD_HOST).
+# ================================================================================
+
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: baw-gateway
+  namespace: NAMESPACE
+  labels:
+    app: baw-gateway
+spec:
+  gatewayClassName: GATEWAY_CLASS
+  addresses:
+    - type: IPAddress
+      value: GATEWAY_IP_PLACEHOLDER
+  listeners:
+    # HTTP listener — used only for HTTP→HTTPS redirects
+    - name: http
+      protocol: HTTP
+      port: 8000
+      allowedRoutes:
+        namespaces:
+          from: All
+        kinds:
+          - kind: HTTPRoute
+
+    # HTTPS listener for auth services (routes 1-8: /idauth, /idprovider, /login, etc.)
+    - name: https
+      protocol: HTTPS
+      port: 8443
+      hostname: HOST
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: cp-console-gateway-tls-secret
+            kind: Secret
+      allowedRoutes:
+        namespaces:
+          from: Same
+        kinds:
+          - kind: HTTPRoute
+
+    # HTTPS listener for Zen/CPD UI (catch-all route → ibm-nginx-svc)
+    - name: https-cpd
+      protocol: HTTPS
+      port: 8443
+      hostname: CPD_HOST
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: cpd-ingress-tls-secret
+            kind: Secret
+      allowedRoutes:
+        namespaces:
+          from: Same
+        kinds:
+          - kind: HTTPRoute
+
+    # HTTPS listener for licensing (cross-namespace via ReferenceGrant)
+    - name: https-licensing
+      protocol: HTTPS
+      port: 8443
+      hostname: licensing.DOMAIN
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: licensing-gateway-tls-secret
+            kind: Secret
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: LICENSING_NS
+        kinds:
+          - kind: HTTPRoute
+
+    # HTTPS listener for OpenSearch
+    - name: https-opensearch
+      protocol: HTTPS
+      port: 8443
+      hostname: opensearch-NAMESPACE.DOMAIN
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: opensearch-gateway-tls-secret
+            kind: Secret
+      allowedRoutes:
+        namespaces:
+          from: Same
+        kinds:
+          - kind: HTTPRoute
+
+---
+# ================================================================================
+# SECTION 4: REFERENCE GRANT (Cross-namespace routing)
+# ================================================================================
+
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-licensing-to-gateway
+  namespace: NAMESPACE
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: LICENSING_NS
+  to:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: baw-gateway
+
+---
+# ================================================================================
+# SECTION 5: HTTP ROUTES in the BAW namespace (9 routes)
+# ================================================================================
+
+# Route 1: /idauth → platform-auth-service:9443 (strip prefix)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cncf-platform-id-auth
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: https
+  hostnames:
+    - "HOST"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /idauth
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: platform-auth-service
+          port: 9443
+
+---
+# Route 2: /idprovider → platform-identity-provider:4300 (strip prefix)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cncf-platform-id-provider
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: https
+  hostnames:
+    - "HOST"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /idprovider
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: platform-identity-provider
+          port: 4300
+
+---
+# Route 3: /login — handled by Traefik IngressRoute + Middleware (see SECTION 9 below)
+#
+# WHY NOT AN HTTPROUTE:
+#   The working NGINX ingress rewrites /login to:
+#     /v1/auth/authorize?client_id=CLIENT_ID&redirect_uri=...&response_type=code&scope=...
+#   Standard Gateway API HTTPRoute URLRewrite cannot inject query parameters (spec
+#   limitation). Using ReplacePrefixMatch:/v1/auth/authorize without query params causes
+#   platform-identity-provider to build an OIDC redirect with client_id=undefined (blank
+#   page). Using ReplacePrefixMatch:/ hits the health-check root and returns "OK".
+#
+#   The correct Gateway API solution on Traefik is a Traefik IngressRoute with a
+#   redirectRegex Middleware that rewrites /login to the full OIDC authorize URL
+#   including all required query parameters. This is deployed in SECTION 9.
+#
+# THIS ROUTE BLOCK IS INTENTIONALLY ABSENT — do not add a /login HTTPRoute here.
+
+---
+# Route 4: /v1/auth → platform-identity-provider:4300
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cncf-platform-auth
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: https
+  hostnames:
+    - "HOST"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/auth
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Forwarded-Proto
+                value: https
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: platform-identity-provider
+          port: 4300
+
+---
+# Route 5: /idmgmt → platform-identity-management:4500 (strip prefix)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cncf-id-mgmt
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: https
+  hostnames:
+    - "HOST"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /idmgmt
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: platform-identity-management
+          port: 4500
+
+---
+# Route 6: /oidc → platform-auth-service:9443
+# No prefix rewrite — /oidc path is preserved.
+# GKE had GENERATED_COOKIE session affinity for this path. No equivalent in Traefik.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cncf-platform-oidc
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: https
+  hostnames:
+    - "HOST"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /oidc
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Forwarded-Proto
+                value: https
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: platform-auth-service
+          port: 9443
+
+---
+# Route 7: SAML callback (no rewrite)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cncf-saml-ui-callback
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: https
+  hostnames:
+    - "HOST"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /ibm/saml20/defaultSP/acs
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: platform-auth-service
+          port: 9443
+
+---
+# Route 8: Social login callback (no rewrite)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cncf-social-login-callback
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: https
+  hostnames:
+    - "HOST"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /ibm/api/social-login
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: platform-auth-service
+          port: 9443
+
+---
+# Route 9: Catch-all / → NAMESPACE-common-web-ui-https:443 (CP console web UI)
+#
+# Attaches to the https listener (HOST = cp-console-<ns>.<domain>).
+# Without this route, the browser gets a 404 after OIDC login returns to HOST/.
+#
+# WHY a wrapper Service instead of targeting common-web-ui:3000 directly:
+#   common-web-ui listens on port 3000 with TLS (USE_HTTPS=true). The operator-managed
+#   common-web-ui Service has port:3000/targetPort:3000 with no appProtocol, so Traefik
+#   sends plain HTTP → 502. The wrapper Service uses port:443/targetPort:3000 +
+#   appProtocol:https to force TLS. It is not operator-managed so survives reconciles.
+apiVersion: v1
+kind: Service
+metadata:
+  name: NAMESPACE-common-web-ui-https
+  namespace: NAMESPACE
+spec:
+  type: ClusterIP
+  selector:
+    k8s-app: common-web-ui
+    commonwebuiservice_cr: example-commonwebui
+  ports:
+    - name: https
+      port: 443
+      targetPort: 3000
+      protocol: TCP
+      appProtocol: https
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cncf-common-web-ui
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: https
+  hostnames:
+    - "HOST"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: NAMESPACE-common-web-ui-https
+          port: 443
+
+---
+# Route 10: Catch-all / → ibm-nginx-svc:443 (Zen UI)
+# Attaches to https-cpd listener (CPD_HOST = <ns>-cpd.<domain>) — the Zen/CPD UI
+# hostname. ibm-nginx-svc has port:443 / targetPort:8443 (asymmetric), which
+# causes Traefik to use the correct HTTPS endpoint path without appProtocol:https.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zen-ingress
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: https-cpd
+  hostnames:
+    - "CPD_HOST"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: ibm-nginx-svc
+          port: 443
+
+---
+# ================================================================================
+# SECTION 6: HTTP ROUTE — OpenSearch
+#
+# Routes to the non-headless wrapper service NAMESPACE-opensearch-svc (SECTION 2),
+# NOT the headless 'opensearch' service (ClusterIP: None).
+# Traefik's kubernetesGateway provider requires a ClusterIP backend.
+# ================================================================================
+
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cncf-opensearch
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: https-opensearch
+  hostnames:
+    - "opensearch-NAMESPACE.DOMAIN"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: NAMESPACE-opensearch-svc
+          port: 9200
+
+---
+# ================================================================================
+# SECTION 7: HTTP ROUTE — Licensing (cross-namespace)
+# ================================================================================
+
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cncf-ibm-licensing-service-instance
+  namespace: LICENSING_NS
+spec:
+  parentRefs:
+    - name: baw-gateway
+      namespace: NAMESPACE
+      sectionName: https-licensing
+  hostnames:
+    - "licensing.DOMAIN"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      timeouts:
+        backendRequest: 180s
+      backendRefs:
+        - name: ibm-licensing-service-instance
+          port: 8080
+
+---
+# ================================================================================
+# SECTION 8: HTTP→HTTPS REDIRECT ROUTES
+# ================================================================================
+
+# HTTP→HTTPS redirect for auth hostname (cp-console)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: http-to-https-redirect-auth
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: http
+  hostnames:
+    - "HOST"
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+
+---
+# HTTP→HTTPS redirect for CPD/Zen hostname
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: http-to-https-redirect-cpd
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: http
+  hostnames:
+    - "CPD_HOST"
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+
+---
+# HTTP→HTTPS redirect for OpenSearch hostname
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: http-to-https-redirect-opensearch
+  namespace: NAMESPACE
+spec:
+  parentRefs:
+    - name: baw-gateway
+      sectionName: http
+  hostnames:
+    - "opensearch-NAMESPACE.DOMAIN"
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+
+---
+# HTTP→HTTPS redirect for licensing hostname (in licensing namespace)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: http-to-https-redirect-licensing
+  namespace: LICENSING_NS
+spec:
+  parentRefs:
+    - name: baw-gateway
+      namespace: NAMESPACE
+      sectionName: http
+  hostnames:
+    - "licensing.DOMAIN"
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+
+---
+# ================================================================================
+# SECTION 9: /login REDIRECT — Traefik IngressRoute + Middleware
+#
+# WHY NOT A STANDARD HTTPROUTE:
+#   The NGINX ingress for /login rewrites to /v1/auth/authorize with OIDC query
+#   parameters (client_id, redirect_uri, response_type, scope). Standard Gateway API
+#   HTTPRoute URLRewrite cannot inject query parameters. Using a path-only rewrite
+#   causes platform-identity-provider to build a redirect with client_id=undefined
+#   (blank page).
+#
+#   Solution: Traefik-native IngressRoute + redirectRegex Middleware.
+#   The Middleware performs a 302 redirect to the full OIDC authorize URL with all
+#   required query parameters. This coexists safely with the Gateway API HTTPRoutes
+#   above — Traefik routes both providers side by side on the same entrypoint.
+#
+#   CLIENT_ID is substituted at generation time from ibm-iam-bindinfo-platform-oidc-credentials.
+# ================================================================================
+
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: login-oidc-redirect
+  namespace: NAMESPACE
+spec:
+  redirectRegex:
+    permanent: false
+    regex: "^https://HOST/login(.*)"
+    replacement: "https://HOST/v1/auth/authorize?client_id=CLIENT_ID&redirect_uri=https%3A%2F%2FHOST%2Fauth%2Fliberty%2Fcallback&response_type=code&scope=openid%2Bemail%2Bprofile&orig=%2Flogin"
+
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: login-ingressroute
+  namespace: NAMESPACE
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: "Host(`HOST`) && PathPrefix(`/login`)"
+      kind: Rule
+      middlewares:
+        - name: login-oidc-redirect
+      services:
+        - name: platform-identity-provider
+          port: 4300
+          scheme: https
+  tls:
+    secretName: cp-console-gateway-tls-secret
+
+# ================================================================================
+# END OF TEMPLATE
+# ================================================================================

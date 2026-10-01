@@ -34,7 +34,7 @@ PROJ_NAME=""
 PROJ_NAME_ALL_NAMESPACE="openshift-operators"
 DOCKER_RES_SECRET_NAME="ibm-entitlement-key"
 REGISTRY_IN_FILE="cp.icr.io"
-STG_REGISTRY_IN_FILE="cp.stg.icr.io"
+STG_REGISTRY_IN_FILE="preprod.icr.io"
 OPERATOR_FILE=${PARENT_DIR}/descriptors/operator.yaml
 OPERATOR_FILE_TMP=$TEMP_FOLDER/.operator_tmp.yaml
 CNCF_OLM_NAMESPACE="olm"
@@ -1072,6 +1072,37 @@ function apply_cp4a_operator(){
     else
         ${SED_COMMAND} "s/$new_operator/$CONVERT_LOCAL_REGISTRY_SERVER/g" ${OPERATOR_FILE_TMP}
     fi
+
+    # For latest mode, transform operator images with :latest tag
+    # Latest mode works on top of dev mode: catalog sources use preprod.icr.io (dev),
+    # but operator deployment images are patched to use icr.io with :latest tags
+    # icp4a-operator uses icr.io/cp4ba-operate/operators
+    # workflow-ps-operator, workflow-runtime-operator, pfs-operator use icr.io/cp4ba-baw
+    if [[ "$RUNTIME_MODE" == "latest" ]]; then
+        # Transform icp4a-operator images (both init container and main container)
+        ${SED_COMMAND} 's|image: icr.io/cpopen/icp4a-operator@sha256:[a-f0-9]*|image: icr.io/cp4ba-operate/operators/icp4a-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: cp.icr.io/cp/cp4a/icp4a-operator@sha256:[a-f0-9]*|image: icr.io/cp4ba-operate/operators/icp4a-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: icr.io/cpopen/icp4a-operator:[^[:space:]]*|image: icr.io/cp4ba-operate/operators/icp4a-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: cp.icr.io/cp/cp4a/icp4a-operator:[^[:space:]]*|image: icr.io/cp4ba-operate/operators/icp4a-operator:latest|g' ${OPERATOR_FILE_TMP}
+        
+        # Transform workflow-ps-operator images (use cp4ba-baw)
+        ${SED_COMMAND} 's|image: icr.io/cpopen/workflow-ps-operator@sha256:[a-f0-9]*|image: icr.io/cp4ba-baw/workflow-ps-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: cp.icr.io/cp/cp4a/workflow-ps-operator@sha256:[a-f0-9]*|image: icr.io/cp4ba-baw/workflow-ps-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: icr.io/cpopen/workflow-ps-operator:[^[:space:]]*|image: icr.io/cp4ba-baw/workflow-ps-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: cp.icr.io/cp/cp4a/workflow-ps-operator:[^[:space:]]*|image: icr.io/cp4ba-baw/workflow-ps-operator:latest|g' ${OPERATOR_FILE_TMP}
+        
+        # Transform workflow-runtime-operator images (use cp4ba-baw)
+        ${SED_COMMAND} 's|image: icr.io/cpopen/workflow-runtime-operator@sha256:[a-f0-9]*|image: icr.io/cp4ba-baw/workflow-runtime-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: cp.icr.io/cp/cp4a/workflow-runtime-operator@sha256:[a-f0-9]*|image: icr.io/cp4ba-baw/workflow-runtime-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: icr.io/cpopen/workflow-runtime-operator:[^[:space:]]*|image: icr.io/cp4ba-baw/workflow-runtime-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: cp.icr.io/cp/cp4a/workflow-runtime-operator:[^[:space:]]*|image: icr.io/cp4ba-baw/workflow-runtime-operator:latest|g' ${OPERATOR_FILE_TMP}
+        
+        # Transform pfs-operator images (use cp4ba-baw)
+        ${SED_COMMAND} 's|image: icr.io/cpopen/pfs-operator@sha256:[a-f0-9]*|image: icr.io/cp4ba-baw/pfs-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: cp.icr.io/cp/cp4a/pfs-operator@sha256:[a-f0-9]*|image: icr.io/cp4ba-baw/pfs-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: icr.io/cpopen/pfs-operator:[^[:space:]]*|image: icr.io/cp4ba-baw/pfs-operator:latest|g' ${OPERATOR_FILE_TMP}
+        ${SED_COMMAND} 's|image: cp.icr.io/cp/cp4a/pfs-operator:[^[:space:]]*|image: icr.io/cp4ba-baw/pfs-operator:latest|g' ${OPERATOR_FILE_TMP}
+    fi
     # if [[ "${OCP_VERSION}" == "3.11" ]];then
     #     ${SED_COMMAND} "s/\# runAsUser\: 1001/runAsUser\: 1001/g" ${OPERATOR_FILE_TMP}
     # fi
@@ -1388,22 +1419,30 @@ function catalog_source_staging() {
         # Get the document index of the catalog source (by name)
         doc_index=$( ${YQ_CMD} r -d* "$OLM_CATALOG_TMP" 'metadata.name' | grep -n "^$name$" | cut -d: -f1 )
 
-        # For dev mode the image for the catalog source has to be in cp.stg.icr.io and a secrets field has to be added
+        # ibm-pg-operator-catalog is pinned to a specific SHA digest and must never be patched to staging
+        if [[ "$name" == "ibm-pg-operator-catalog" ]]; then
+            continue
+        fi
+
+        # For dev mode the image for the catalog source has to be in preprod.icr.io and a secrets field has to be added
         if [[ "$RUNTIME_MODE" == "dev" ]]; then
             # temporarily adding ibm-zen-operator-catalog because as of March 13th 2025 zen has not GAed
-            if [[ "$name" == "ibm-cp4a-operator-catalog" || "$name" == "ibm-fncm-operator-catalog"  || "$name" == "ibm-zen-operator-catalog" || "$name" == "cloud-native-postgresql-catalog" || "$name" == "ibm-cp-automation-catalog" ]]; then
+            if [[ "$name" == "ibm-cp4a-operator-catalog" || "$name" == "ibm-fncm-operator-catalog"  || "$name" == "ibm-zen-operator-catalog-6-10-0" || "$name" == "cloud-native-postgresql-catalog" ]]; then
                 # Extract the current image value
                 current_image=$(${YQ_CMD} r -d "$((doc_index - 1))" "$OLM_CATALOG_TMP" 'spec.image')
 
                 if [[ -n "$current_image" && "$current_image" == icr.io/cpopen/* ]]; then
                     # Modify the repository path
-                    updated_image=${current_image/icr.io\/cpopen\//cp.stg.icr.io\/cp/}
+                    updated_image=${current_image/icr.io\/cpopen\//preprod.icr.io\/cpopen/}
 
                     # Update the image field in the YAML
                     ${YQ_CMD} w -i "$OLM_CATALOG_TMP" -d "$((doc_index - 1))" "spec.image" "$updated_image"
                 fi
             fi
         fi
+
+        # In latest mode, catalog sources use dev mode (preprod.icr.io)
+        # Operator deployment images are transformed to :latest (handled in apply_cp4a_operator function)
 
     done
 }
@@ -1491,39 +1530,75 @@ function display_airgap_prerequisites(){
 
 }
 
-function verify_entitlement_key(){
-
-  local DOCKER_REG_SERVER=$1
-
+function verify_entitlement_key() {
+  # Use the registry server passed as argument; fall back to the global if not provided.
+  USER_DOCKER_REG_SERVER="${1:-$USER_DOCKER_REG_SERVER}"
+  reg_key=""
+  entitlement_verify_passed=""
   ATTEMPTS=0
-  while [[ $entitlement_key == '' ]]
-  do
-      if [ -z "$BAW_AUTO_ENTITLEMENT_KEY" ]; then
-          read -rsp "" entitlement_key
+  cli_command="docker"
+
+  while [[ -z $entitlement_key ]]; do
+    if [[ "$USER_DOCKER_REG_SERVER" == "preprod.icr.io" ]]; then
+      if [[ -z "$BAW_AUTO_STG_ENTITLEMENT_KEY" ]]; then
+        read -rsp " " entitlement_key
+        echo
+      else
+        entitlement_key=$BAW_AUTO_STG_ENTITLEMENT_KEY
+      fi
+    elif [[ "$USER_DOCKER_REG_SERVER" == "icr.io" ]]; then
+      if [[ -z "$BAW_AUTO_LATEST_ENTITLEMENT_KEY" ]]; then
+        read -rsp " " entitlement_key
+        echo
+      else
+        entitlement_key=$BAW_AUTO_LATEST_ENTITLEMENT_KEY
+      fi
+    else
+      if [[ -z "$BAW_AUTO_ENTITLEMENT_KEY" ]]; then
+        read -rsp " " entitlement_key
+        echo
       else
           entitlement_key=$BAW_AUTO_ENTITLEMENT_KEY
       fi
-      if [ -z "$entitlement_key" ]; then
-          printf "\n"
-          echo -e "\x1B[1;31mEnter a valid Entitlement Registry key\x1B[0m"
+    fi
+
+    if [[ -z "$entitlement_key" ]]; then
+      printf "\n"
+      echo -e "\x1B[1;31mEnter a valid Entitlement Registry key\x1B[0m"
+    else
+      if [[ $entitlement_key == iamapikey:* ]]; then
+        DOCKER_REG_USER="iamapikey"
+        reg_key="${entitlement_key#*:}"
+        DOCKER_REG_KEY="${entitlement_key#*:}"
+        
+        # Also handle staging registry if we're using it
+        if [[ "$USER_DOCKER_REG_SERVER" == "preprod.icr.io" ]]; then
+           DOCKER_REG_USER_STG="iamapikey"
+           DOCKER_REG_KEY_STG="${entitlement_key#*:}"
+        fi
+        # Also handle latest registry if we're using it
+        if [[ "$USER_DOCKER_REG_SERVER" == "icr.io" ]]; then
+           DOCKER_REG_USER_LATEST="iamapikey"
+           DOCKER_REG_KEY_LATEST="${entitlement_key#*:}"
+        fi
       else
-          if  [[ $entitlement_key == iamapikey:* ]] ;
-          then
-              DOCKER_REG_USER="iamapikey"
-              reg_key="${entitlement_key#*:}"
-          else
-              DOCKER_REG_USER="cp"
-              reg_key=$entitlement_key
-
-          fi
-
-          if [[ "$DOCKER_REG_SERVER" == "cp.stg.icr.io" ]]
-          then
-            DOCKER_REG_KEY_STG=$reg_key
-            DOCKER_REG_USER_STG=$DOCKER_REG_USER
-          else
-            DOCKER_REG_KEY=$reg_key
-          fi
+        if [[ "$USER_DOCKER_REG_SERVER" == "preprod.icr.io" ]]; then
+           DOCKER_REG_KEY_STG=$entitlement_key
+           DOCKER_REG_USER_STG="cp"
+           DOCKER_REG_USER="cp"
+           reg_key=$entitlement_key
+        elif [[ "$USER_DOCKER_REG_SERVER" == "icr.io" ]]; then
+           # For icr.io, username must always be iamapikey
+           DOCKER_REG_KEY_LATEST=$entitlement_key
+           DOCKER_REG_USER_LATEST="iamapikey"
+           DOCKER_REG_USER="iamapikey"
+           reg_key=$entitlement_key
+        else
+           DOCKER_REG_KEY=$entitlement_key
+           DOCKER_REG_USER="cp"
+           reg_key=$entitlement_key
+        fi
+      fi
 
           entitlement_verify_passed=""
           while [[ $entitlement_verify_passed == '' ]]
@@ -1571,6 +1646,22 @@ function get_entitlement_registry(){
     if [[ "$RUNTIME_MODE" == "dev" || $RUNTIME_MODE == "baw-dev" || $RUNTIME_MODE == "process-flow-dev" ]]
     then
         get_stg_entitlement_registry
+    fi
+
+    if [[ "$RUNTIME_MODE" == "latest" ]]
+    then
+        # Latest mode works on top of dev mode, so we need credentials for all three registries
+        # Get staging key for catalog sources (dev mode base)
+        get_stg_entitlement_registry
+        
+        # Set DOCKER_REG_SERVER to cp.icr.io and use the same credentials as staging
+        # (cp.icr.io and preprod.icr.io use the same entitlement key)
+        DOCKER_REG_SERVER="cp.icr.io"
+        DOCKER_REG_USER="$DOCKER_REG_USER_STG"
+        DOCKER_REG_KEY="$DOCKER_REG_KEY_STG"
+        
+        # Then get latest key for patching operator images to :latest
+        get_latest_entitlement_registry
     fi
 
     # For airgap/offline installation, skip entitlement key and get private registry details
@@ -1691,11 +1782,29 @@ function get_entitlement_registry(){
 }
 
 # Function that asks for the stg entitlement key and verifies it
-# For dev mode it verifies against cp.stg.icr.io
+# For dev mode it verifies against preprod.icr.io
 function get_stg_entitlement_registry(){
 
     # For Entitlement Registry key
     entitlement_key=""
+
+    # If env vars are set, skip interactive prompts
+    USER_DOCKER_REG_SERVER="preprod.icr.io"
+    if [ -n "$BAW_AUTO_STG_ENTITLEMENT_KEY" ]; then
+        # Check if the key starts with iamapikey: and handle accordingly
+        if [[ "$BAW_AUTO_STG_ENTITLEMENT_KEY" == iamapikey:* ]]; then
+            DOCKER_REG_USER_STG="iamapikey"
+            DOCKER_REG_KEY_STG="${BAW_AUTO_STG_ENTITLEMENT_KEY#*:}"
+        else
+            DOCKER_REG_USER_STG="cp"
+            DOCKER_REG_KEY_STG="$BAW_AUTO_STG_ENTITLEMENT_KEY"
+        fi
+        DOCKER_REG_KEY=$BAW_AUTO_STG_ENTITLEMENT_KEY
+        echo -e "\x1B[1mUsing entitlement key from env var.\x1B[0m"
+        verify_entitlement_key $USER_DOCKER_REG_SERVER
+        use_entitlement="yes"
+        return 0
+    fi
 
     while true; do
 
@@ -1708,7 +1817,7 @@ function get_stg_entitlement_registry(){
             printf "\n"
             printf "\x1B[1mEnter your Staging Entitlement Registry key: \x1B[0m"
             # During dev, OLM uses stage image repo
-            DOCKER_REG_SERVER="cp.stg.icr.io"
+            DOCKER_REG_SERVER="preprod.icr.io"
             PASSED="passed"
 
             verify_entitlement_key $DOCKER_REG_SERVER
@@ -1837,6 +1946,15 @@ function create_secret_entitlement_registry(){
                 create_ibm_stg_entitlement_key
             fi
         fi
+
+        if [[ "$RUNTIME_MODE" == "latest" ]]
+        then
+            if [[ $AIRGAP_INSTALL != "Yes" ]]; then
+                # Latest mode needs all three registry credentials: cp.icr.io (production), preprod.icr.io (staging), and icr.io (latest)
+                # Use merged secret that contains credentials for all three registries
+                create_ibm_merged_stg_latest_entitlement_key
+            fi
+        fi
     else
         # Create docker registry key in the seperate operator scenario
         printf "\x1B[1mCreating docker-registry secret for $secret_description in project $project_name_operator...\n\x1B[0m"
@@ -1858,6 +1976,16 @@ function create_secret_entitlement_registry(){
             fi
         fi
 
+        if [[ "$RUNTIME_MODE" == "latest" ]]
+        then
+            if [[ $AIRGAP_INSTALL != "Yes" ]]; then
+                # Latest mode needs all three registry credentials: cp.icr.io (production), preprod.icr.io (staging), and icr.io (latest)
+                # Use merged secret that contains credentials for all three registries
+                printf "\x1B[1mCreating merged docker-registry secret (cp.icr.io + preprod.icr.io + icr.io) in project $project_name_operator...\n\x1B[0m"
+                create_ibm_merged_stg_latest_entitlement_key "$project_name_operator"
+            fi
+        fi
+
         printf "\x1B[1mCreating docker-registry secret for $secret_description in project $project_name_cs_service...\n\x1B[0m"
         ${CLI_CMD} delete secret "$DOCKER_RES_SECRET_NAME" -n "${project_name_cs_service}" >/dev/null 2>&1
 
@@ -1874,6 +2002,16 @@ function create_secret_entitlement_registry(){
                 printf "\x1B[1mCreating docker-registry secret for staging Entitlement Registry key in project $project_name_cs_service...\n\x1B[0m"
                 
                 create_ibm_stg_entitlement_key
+            fi
+        fi
+
+        if [[ "$RUNTIME_MODE" == "latest" ]]
+        then
+            if [[ $AIRGAP_INSTALL != "Yes" ]]; then
+                # Latest mode needs all three registry credentials: cp.icr.io (production), preprod.icr.io (staging), and icr.io (latest)
+                # Use merged secret that contains credentials for all three registries
+                printf "\x1B[1mCreating merged docker-registry secret (cp.icr.io + preprod.icr.io + icr.io) in project $project_name_cs_service...\n\x1B[0m"
+                create_ibm_merged_stg_latest_entitlement_key "$project_name_cs_service"
             fi
         fi
     fi
@@ -1895,6 +2033,17 @@ function create_secret_entitlement_registry(){
                     printf "\x1B[1mCreating docker-registry secret for staging Entitlement Registry key in project $item...\n\x1B[0m"
 
                     create_ibm_stg_entitlement_key
+                fi
+            fi
+
+            if [[ "$RUNTIME_MODE" == "latest" ]]
+            then
+                if [[ $AIRGAP_INSTALL != "Yes" ]]; then
+                    # Latest mode needs all three registry credentials: cp.icr.io (production), preprod.icr.io (staging), and icr.io (latest)
+                    # Use merged secret that contains credentials for all three registries
+                    printf "\x1B[1mCreating merged docker-registry secret (cp.icr.io + preprod.icr.io + icr.io) in project $item...\n\x1B[0m"
+
+                    create_ibm_merged_stg_latest_entitlement_key "$item"
                 fi
             fi
         done
@@ -2818,6 +2967,86 @@ EOF
 
     # Create the merged pull secret
     CREATE_SECRET_CMD="${CLI_CMD} create secret generic $DOCKER_RES_SECRET_NAME  --from-file=.dockerconfigjson=${TEMP_FOLDER}/dockerconfig.json --type=kubernetes.io/dockerconfigjson -n $project_name"
+
+
+    if $CREATE_SECRET_CMD ; then
+        echo -e "\x1B[1mDone\x1B[0m"
+    else
+        echo -e "\x1B[1mFailed\x1B[0m"
+    fi
+
+    # Clean up
+    rm -f ${TEMP_FOLDER}/dockerconfig.json
+}
+
+function create_ibm_latest_entitlement_key() {
+    ${CLI_CMD} delete secret $DOCKER_RES_SECRET_NAME -n $project_name --ignore-not-found
+    cat <<EOF > ${TEMP_FOLDER}/dockerconfig.json
+    {
+    "auths": {
+    "$DOCKER_REG_SERVER": {
+    "username": "$DOCKER_REG_USER",
+    "password": "$DOCKER_REG_KEY",
+    "email": "ecmtest@ibm.com",
+    "auth": "$(echo -n "$DOCKER_REG_USER:$DOCKER_REG_KEY" | base64 | tr -d '\n')"
+    },
+    "$LATEST_REGISTRY_IN_FILE": {
+    "username": "$DOCKER_REG_USER_LATEST",
+    "password": "$DOCKER_REG_KEY_LATEST",
+    "email": "ecmtest@ibm.com",
+    "auth": "$(echo -n "$DOCKER_REG_USER_LATEST:$DOCKER_REG_KEY_LATEST" | base64 | tr -d '\n')"
+    }
+    }
+    }
+EOF
+
+    # Create the merged pull secret
+    CREATE_SECRET_CMD="${CLI_CMD} create secret generic $DOCKER_RES_SECRET_NAME  --from-file=.dockerconfigjson=${TEMP_FOLDER}/dockerconfig.json --type=kubernetes.io/dockerconfigjson -n $project_name"
+
+
+    if $CREATE_SECRET_CMD ; then
+        echo -e "\x1B[1mDone\x1B[0m"
+    else
+        echo -e "\x1B[1mFailed\x1B[0m"
+    fi
+
+    # Clean up
+    rm -f ${TEMP_FOLDER}/dockerconfig.json
+}
+
+function create_ibm_merged_stg_latest_entitlement_key() {
+    # For latest mode: create a single secret with credentials for ALL THREE registries: cp.icr.io, preprod.icr.io, and icr.io
+    # Accept optional namespace parameter, default to $project_name
+    local target_namespace=${1:-$project_name}
+    
+    ${CLI_CMD} delete secret $DOCKER_RES_SECRET_NAME -n $target_namespace --ignore-not-found
+    cat <<EOF > ${TEMP_FOLDER}/dockerconfig.json
+    {
+    "auths": {
+    "$DOCKER_REG_SERVER": {
+    "username": "$DOCKER_REG_USER",
+    "password": "$DOCKER_REG_KEY",
+    "email": "ecmtest@ibm.com",
+    "auth": "$(echo -n "$DOCKER_REG_USER:$DOCKER_REG_KEY" | base64 | tr -d '\n')"
+    },
+    "$STG_REGISTRY_IN_FILE": {
+    "username": "$DOCKER_REG_USER_STG",
+    "password": "$DOCKER_REG_KEY_STG",
+    "email": "ecmtest@ibm.com",
+    "auth": "$(echo -n "$DOCKER_REG_USER_STG:$DOCKER_REG_KEY_STG" | base64 | tr -d '\n')"
+    },
+    "$LATEST_REGISTRY_IN_FILE": {
+    "username": "$DOCKER_REG_USER_LATEST",
+    "password": "$DOCKER_REG_KEY_LATEST",
+    "email": "ecmtest@ibm.com",
+    "auth": "$(echo -n "$DOCKER_REG_USER_LATEST:$DOCKER_REG_KEY_LATEST" | base64 | tr -d '\n')"
+    }
+    }
+    }
+EOF
+
+    # Create the merged pull secret with all three registries
+    CREATE_SECRET_CMD="${CLI_CMD} create secret generic $DOCKER_RES_SECRET_NAME  --from-file=.dockerconfigjson=${TEMP_FOLDER}/dockerconfig.json --type=kubernetes.io/dockerconfigjson -n $target_namespace"
 
 
     if $CREATE_SECRET_CMD ; then
