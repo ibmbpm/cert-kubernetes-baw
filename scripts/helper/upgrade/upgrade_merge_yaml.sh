@@ -777,8 +777,8 @@ function upgrade_deployment(){
                 fi
 
                 # info "Remove initialize_configuration/verify_configuration from CP4BA Content Custom Resource"
-                # ${CLI_CMD} patch content $content_cr_name -n $deployment_project_name --type=json -p='[{"op": "remove", "path": "/spec/initialize_configuration"}]' >/dev/null 2>&1
-                # ${CLI_CMD} patch content $content_cr_name -n $deployment_project_name --type=json -p='[{"op": "remove", "path": "/spec/verify_configuration"}]' >/dev/null 2>&1
+                # ${CLI_CMD} patch content.icp4a.ibm.com $content_cr_name -n $deployment_project_name --type=json -p='[{"op": "remove", "path": "/spec/initialize_configuration"}]' >/dev/null 2>&1
+                # ${CLI_CMD} patch content.icp4a.ibm.com $content_cr_name -n $deployment_project_name --type=json -p='[{"op": "remove", "path": "/spec/verify_configuration"}]' >/dev/null 2>&1
                 info "The new version ($CP4BA_RELEASE_BASE) of CP4BA Content Custom Resource is created ${UPGRADE_DEPLOYMENT_CONTENT_CR}"
 
                 #Function to remove the image tags from the CR if present
@@ -799,11 +799,11 @@ function upgrade_deployment(){
 
                 if [[ $APPLY_UPDATED_CR == "Yes" ]]; then
                     info "Remove initialize_configuration/verify_configuration from CP4BA Content Custom Resource"
-                    ${CLI_CMD} patch content $content_cr_name -n $deployment_project_name --type=json -p='[{"op": "remove", "path": "/spec/initialize_configuration"}]' >/dev/null 2>&1
-                    ${CLI_CMD} patch content $content_cr_name -n $deployment_project_name --type=json -p='[{"op": "remove", "path": "/spec/verify_configuration"}]' >/dev/null 2>&1
+                    ${CLI_CMD} patch content.icp4a.ibm.com $content_cr_name -n $deployment_project_name --type=json -p='[{"op": "remove", "path": "/spec/initialize_configuration"}]' >/dev/null 2>&1
+                    ${CLI_CMD} patch content.icp4a.ibm.com $content_cr_name -n $deployment_project_name --type=json -p='[{"op": "remove", "path": "/spec/verify_configuration"}]' >/dev/null 2>&1
 
                     info "Applying the custom resource ${UPGRADE_DEPLOYMENT_CONTENT_CR}"
-                    kubectl annotate content $content_cr_name kubectl.kubernetes.io/last-applied-configuration- -n $deployment_project_name >/dev/null 2>&1
+                    kubectl annotate content.icp4a.ibm.com $content_cr_name kubectl.kubernetes.io/last-applied-configuration- -n $deployment_project_name >/dev/null 2>&1
                     kubectl apply -f ${UPGRADE_DEPLOYMENT_CONTENT_CR} -n $deployment_project_name >/dev/null 2>&1
 
                     if [ $? -ne 0 ]; then

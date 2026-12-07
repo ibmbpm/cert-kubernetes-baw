@@ -500,8 +500,9 @@ spec:
 
 ---
 # Route 9: Catch-all / → ibm-nginx-svc:443 (Zen UI)
-# ibm-nginx-svc has port:443 / targetPort:8443 (asymmetric), which causes
-# Traefik to use the correct HTTPS endpoint path without appProtocol:https.
+# ibm-nginx-svc has port:443 / targetPort:8443 (asymmetric). To prevent Traefik
+# v3.7.16+ from sending unencrypted plain HTTP requests, ibm-nginx-svc is patched
+# explicitly with appProtocol:https.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

@@ -38,12 +38,12 @@ OLM_VERSION=v0.32.0
 #Licensing service related variables that required during the creation of subscription and the checks.
 # NEED TO BE UPDATED WHEN WE UPDATE THE VERSIONS
 LICENSING_SERVICE_CHANNEL=v4.2
-LICENSING_SERVICE_TARGET_VERSION="4.2.26"
+LICENSING_SERVICE_TARGET_VERSION="4.2.27"
 
 #Cert Manager related variables that required during the creation of subscription and the checks.
 # NEED TO BE UPDATED WHEN WE UPDATE THE VERSIONS
 CERT_MANAGER_CHANNEL=v4.2
-CERT_MANAGER_TARGET_VERSION="4.2.25"
+CERT_MANAGER_TARGET_VERSION="4.2.26"
 
 # CATALOG SOURCE file name
 CATALOG_SOURCE_FILENAME=${PARENT_DIR}/descriptors/op-olm/catalog_source.yaml
@@ -213,20 +213,20 @@ LDAP_SECRET_FILE=${SECRET_FILE_FOLDER}/ldap-bind-secret.yaml
 # Release/Patch version for CP4BA
 # CP4BA_RELEASE_BASE is for fetch content/foundation operator pod, only need to change for major release.
 CP4BA_RELEASE_BASE="26.0.0"
-BAW_PATCH_VERSION="IF004"
+BAW_PATCH_VERSION="IF005"
 #DBACLD-222678: This variable is used to specify the version that will skip EDB and Starter deployment option. It should be in the format of ${CP4BA_RELEASE_BASE}_${BAW_PATCH_VERSION}
 # For 26.0.0_GA we will remove the Starter option and EDB option.
 # From 26.0.0_IF002 onwards CNPG is supported, so skip_edb() returns 1 (false) and upgrade is allowed.
 VERSION_TO_SKIP_EDB="26.0.0_GA"
 # CP4BA_RELEASE_BASE_MAJOR_VERSION is used in certain checks where we used to hardcode to see if a upgrade is not ifix to ifix,change this only for major release
 CP4BA_RELEASE_BASE_MAJOR_VERSION="26.0"
-CP4BA_PATCH_VERSION="IF004"
+CP4BA_PATCH_VERSION="IF005"
 # CP4BA_CSV_VERSION is for checking CP4BA operator upgrade status, need to update for each IFIX
-CP4BA_CSV_VERSION="v26.0.4"
+CP4BA_CSV_VERSION="v26.0.5"
 # CP4BA_CHANNEL_VERSION is for switch CP4BA operator upgrade status, need to update for major release
 CP4BA_CHANNEL_VERSION="v26.0"
 # CS_OPERATOR_VERSION is for checking CPFS operator upgrade status, need to update for each IFIX
-CS_OPERATOR_VERSION="v4.19.4"
+CS_OPERATOR_VERSION="v4.19.5"
 # CS_CHANNEL_VERSION is for for CPFS script -c option, need to update for each IFIX
 CS_CHANNEL_VERSION="v4.19"
 # CS CHANNEL VERSION that is used in the KC
@@ -234,7 +234,7 @@ CS_CHANNEL_VERSION="v4.19"
 # UMS_CHANNEL_VERSION is for UMS, need to update for each IFIX
 UMS_CHANNEL_VERSION="v1.0"
 # UMS_CSV_VERSION is for UMS, need to update for each IFIX
-UMS_CSV_VERSION="v1.0.9"
+UMS_CSV_VERSION="v1.0.10"
 # UMS_CATALOG_VERSION is the current UMS catalog name.
 UMS_CATALOG_VERSION="ibm-usage-metering-catalog"
 # UMS connection point secret name
@@ -254,7 +254,7 @@ UMS_CONNECTION_POINT_STATIC_CR_LOCATION="${PARENT_DIR}/descriptors/patterns/baw-
 
 CS_CHANNEL_KC="4.x_cd"
 # CERT_LICENSE_OPERATOR_VERSION is for checking IBM cert-manager/licensing operator upgrade status, need to update for each IFIX
-CERT_LICENSE_OPERATOR_VERSION="v4.2.26"
+CERT_LICENSE_OPERATOR_VERSION="v4.2.27"
 # CERT_LICENSE_CHANNEL_VERSION is for for IBM cert-manager/licensing script -c option, need to update for each IFIX
 CERT_LICENSE_CHANNEL_VERSION="v4.2"
 # CS_CATALOG_VERSION is for CPFS script -s option, need to update for each IFIX
@@ -263,14 +263,14 @@ CS_CATALOG_VERSION="ibm-cs-install-catalog-v4-19-0"
 ZEN_OPERATOR_VERSION="v6.10.8"
 # BTS_CHANNEL_VERSION is for for BTS, need to update for each IFIX
 BTS_CHANNEL_VERSION="v3.35"
-# BTS_CATALOG_VERSION is for BTS 3.35.15.
+# BTS_CATALOG_VERSION is for BTS 3.35.16.
 BTS_CATALOG_VERSION="ibm-bts-operator-catalog-v3-35"
 # REQUIREDVER_BTS is for checking bts operator upgrade status before run removal_iaf.sh, need to update for each IFIX
-REQUIREDVER_BTS="3.35.15"
+REQUIREDVER_BTS="3.35.16"
 # REQUIREDVER_POSTGRESQL is for checking postgresql operator upgrade status before run removal_iaf.sh, need to update for each IFIX
-REQUIREDVER_POSTGRESQL="1.28.7"
+REQUIREDVER_POSTGRESQL="1.28.11"
 # EVENTS_OPERATOR_VERSION is for checking IBM Events operator upgrade status, need to update for each IFIX
-EVENTS_OPERATOR_VERSION="v5.2.1"
+EVENTS_OPERATOR_VERSION="v7.2.0"
 # List of BAW versions that are supported for upgrade to $CP4BA_CSV_VERSION
 MINIMUM_SUPPORTED_UPGRADE_VERSIONS=(25.0.1 25.0.0)
 
@@ -285,6 +285,10 @@ UPGRADE_PREREQUISITE_FOLDER=${UPGRADE_TEMP_FOLDER}/prerequisites
 UPGRADE_CERT_MANAGER_FILE=${UPGRADE_PREREQUISITE_FOLDER}/cert_manager_operator.yaml
 UPGRADE_IBM_LICENSE_FILE=${UPGRADE_PREREQUISITE_FOLDER}/license_operator.yaml
 UPGRADE_OPERATOR_GROUP=${UPGRADE_PREREQUISITE_FOLDER}/operator_group.yaml
+# Static RBAC manifest (checked in under descriptors/) that a cluster administrator must apply
+# before upgradeOperator runs when the deployment includes BAI, WfPS, or Kafka.
+# Required for the Events Operator CRD conversion job (v5.2.1 -> v7.x upgrade).
+IBM_EVENTS_V1_CONVERSION_RBAC_FILE=${PARENT_DIR}/descriptors/ibm-events-v1-conversion-rbac.yaml
 
 # Check CS is dedicated or shared
 COMMON_SERVICES_CM_NAMESPACE="kube-public"
@@ -312,7 +316,7 @@ CNPG_CLUSTER_TEMPLATE="${PARENT_DIR}/descriptors/cnpg/cnpg-cluster-postgres-cp4b
 # CNPG operator subscription template and version
 CNPG_OPERATOR_SUBSCRIPTION_TEMPLATE="${PARENT_DIR}/descriptors/cnpg/cnpg-operator-subscription-template.yaml"
 CNPG_OPERATOR_CHANNEL="v28"
-CNPG_OPERATOR_CSV_VERSION="ibm-pg-operator.v28.4.7"
+CNPG_OPERATOR_CSV_VERSION="ibm-pg-operator.v28.4.11"
 
 # set CLI_CMD var
 # Prioritize kubectl for CNCF platforms (Tanzu/Rancher/GKE)
@@ -610,6 +614,7 @@ CYAN_TEXT=`tput setaf 6`
 BLUE_TEXT=`tput setaf 6`
 WHITE_TEXT=`tput setaf 7`
 RESET_TEXT=`tput sgr0`
+BOLD_TEXT=`tput bold`
 
 printHeaderMessage()
 {
@@ -3175,6 +3180,8 @@ function patch_strimzi_podset(){
     if [[ -z "$events_operator_subscription_name" ]]; then
         echo "Subscription matching 'ibm-events-operator' not found, skipping"
         strimzi_patched=true
+        #DBACLD-259982: Set DISPLAY_MANUAL_PATCH_STEPS so that the displayManualStrimziPodsetPatchingMessage function won't be trigger
+        DISPLAY_MANUAL_PATCH_STEPS=false
         return
     fi
 
@@ -3226,6 +3233,7 @@ function patch_strimzi_podset(){
         kafka_annotation_value=$(${CLI_CMD} get strimzipodsets.core.ibmevents.ibm.com iaf-system-kafka -n $services_namespace -o yaml | ${YQ_CMD} r - 'metadata.annotations[strimzi.io/kafka-version]')
 
         if [[ -z "$kafka_annotation_value" || "$kafka_annotation_value" == "null" ]]; then
+            echo "Annotation 'strimzi.io/kafka-version' is not present on StrimziPodSet 'iaf-system-kafka', no patch required"
             strimzi_patched=true
             return
         fi
@@ -3242,6 +3250,197 @@ function patch_strimzi_podset(){
         strimzi_patched=true
     else
         echo "Events operator is not at channel v5.2"
+    fi
+}
+
+# Prints the Events Operator upgrade status (subscription channel, installed CSV and its phase)
+# and compares it with EVENTS_OPERATOR_VERSION (the expected channel is its major.minor, e.g. v7.2.0 -> v7.2),
+# so that the end of the Events Operator upgrade is visible while upgradeDeploymentStatus keeps refreshing.
+# Parameters:
+#   $1 - operator_namespace  Namespace where the ibm-events-operator Subscription lives
+function show_events_operator_status(){
+    local operator_namespace=$1
+    local eo_sub eo_channel eo_csv eo_phase eo_expected_csv eo_expected_channel
+
+    # The subscription name can have the channel appended, so look it up by prefix like patch_strimzi_podset does
+    eo_sub=$(${CLI_CMD} get subscription.operators.coreos.com -n "$operator_namespace" --no-headers -o custom-columns=":metadata.name" 2>/dev/null | grep "ibm-events-operator" | head -n 1)
+    if [[ -z "$eo_sub" ]]; then
+        return
+    fi
+    eo_channel=$(${CLI_CMD} get subscription.operators.coreos.com "$eo_sub" -n "$operator_namespace" -o jsonpath='{.spec.channel}' 2>/dev/null)
+    eo_csv=$(${CLI_CMD} get subscription.operators.coreos.com "$eo_sub" -n "$operator_namespace" -o jsonpath='{.status.installedCSV}' 2>/dev/null)
+    eo_phase=""
+    if [[ -n "$eo_csv" ]]; then
+        eo_phase=$(${CLI_CMD} get csv "$eo_csv" -n "$operator_namespace" --ignore-not-found -o jsonpath='{.status.phase}' 2>/dev/null)
+    fi
+    eo_expected_csv="ibm-events-operator.${EVENTS_OPERATOR_VERSION}"
+    eo_expected_channel="${EVENTS_OPERATOR_VERSION%.*}"
+
+    printf "\n"
+    if [[ "$eo_channel" == "$eo_expected_channel" ]]; then
+        echo "Events Operator Channel : ${GREEN_TEXT}${eo_channel}${RESET_TEXT}"
+    else
+        echo "Events Operator Channel : ${RED_TEXT}${eo_channel:-<unknown>}${RESET_TEXT}, expected ${eo_expected_channel}"
+    fi
+    if [[ "$eo_csv" == "$eo_expected_csv" && "$eo_phase" == "Succeeded" ]]; then
+        echo "Events Operator CSV     : ${GREEN_TEXT}${eo_csv} (${eo_phase})${RESET_TEXT}"
+    else
+        echo "Events Operator CSV     : ${RED_TEXT}${eo_csv:-<none>} (${eo_phase:-<unknown>})${RESET_TEXT}, expected ${eo_expected_csv} (Succeeded)"
+    fi
+}
+
+
+# Check whether the ibm-events-v1-conversion ClusterRole and ClusterRoleBinding already exist
+# on the cluster.  These cluster-scoped RBAC resources are needed for the Events Operator CRD
+# conversion job (v5.2.1 -> v7.x) and can only be applied by a cluster administrator.
+#
+# Called during upgradeOperator when the deployment includes BAI, WfPS, Decisions, or Kafka.
+# The gate is active only while the ibm-events-operator Subscription is still on channel v5.2.
+#
+# Parameters:
+#   $1 - operator_namespace  Namespace where the ibm-events-operator Subscription lives
+#                            (typically CP4BA_OPERATOR_NS).
+#
+# On missing RBAC:
+#   - Prints instructions pointing to the static file IBM_EVENTS_V1_CONVERSION_RBAC_FILE.
+#   - Exits with code 1.  The script does NOT apply the RBAC itself because the upgrade
+#     runner may not hold cluster-admin permissions.
+function check_ibm_events_v1_conversion_rbac() {
+    local operator_namespace="$1"
+
+    # Locate the ibm-events-operator Subscription in the given operator namespace.
+    local eo_sub_name
+    eo_sub_name=$(${CLI_CMD} get subscription.operators.coreos.com \
+        -n "$operator_namespace" --no-headers --ignore-not-found \
+        -o custom-columns=":metadata.name" 2>/dev/null \
+        | grep "ibm-events-operator" | head -n 1 || true)
+
+    if [[ -z "$eo_sub_name" ]]; then
+        # No Events Operator Subscription found — gate does not apply.
+        return 0
+    fi
+
+    local eo_channel
+    eo_channel=$(${CLI_CMD} get subscription.operators.coreos.com "$eo_sub_name" \
+        -n "$operator_namespace" -o yaml 2>/dev/null | ${YQ_CMD} r - 'spec.channel')
+
+    # Guard against yq returning null/empty (e.g. field missing or yq parse error).
+    # In that case the channel is indeterminate — treat it as non-v5.2 to avoid a
+    # false-positive skip of the gate.  Warn the operator so they can investigate.
+    if [[ -z "$eo_channel" || "$eo_channel" == "null" ]]; then
+        warning "Could not determine channel for Events Operator Subscription '${eo_sub_name}'. Skipping v5.2 RBAC gate."
+        return 0
+    fi
+
+    # Gate only applies when upgrading from the v5.2 channel.
+    if [[ "$eo_channel" != "v5.2" ]]; then
+        return 0
+    fi
+
+    local cr_found crb_found
+    cr_found=$(${CLI_CMD} get clusterrole ibm-events-v1-conversion \
+        --no-headers --ignore-not-found 2>/dev/null | awk '{print $1}')
+    crb_found=$(${CLI_CMD} get clusterrolebinding ibm-events-v1-conversion \
+        --no-headers --ignore-not-found 2>/dev/null | awk '{print $1}')
+
+    if [[ -n "$cr_found" && -n "$crb_found" ]]; then
+        # Both resources already exist — nothing to do.
+        info "ibm-events-v1-conversion ClusterRole and ClusterRoleBinding already exist. Continuing upgrade."
+        return 0
+    fi
+
+    # One or both resources are missing — halt and instruct the cluster administrator.
+    printf '\n'
+    printf '%b\n' "${RED_TEXT}[IMPORTANT]${RESET_TEXT} ${BOLD_TEXT}A cluster-admin prerequisite is required before upgradeOperator can proceed.${RESET_TEXT}"
+    printf '%b\n' "  The Events Operator is being upgraded from v5.2.1 to v7.x as part of this BAW upgrade."
+    printf '%b\n' "  This requires a ClusterRole and ClusterRoleBinding (${BOLD_TEXT}ibm-events-v1-conversion${RESET_TEXT}) that"
+    printf '%b\n' "  can only be applied by a ${BOLD_TEXT}cluster administrator${RESET_TEXT}."
+    printf '\n'
+    if [[ -z "$cr_found" && -z "$crb_found" ]]; then
+        printf '%b\n' "  ${RED_TEXT}Missing:${RESET_TEXT} ClusterRole and ClusterRoleBinding ${BOLD_TEXT}ibm-events-v1-conversion${RESET_TEXT}"
+    elif [[ -z "$cr_found" ]]; then
+        printf '%b\n' "  ${RED_TEXT}Missing:${RESET_TEXT} ClusterRole ${BOLD_TEXT}ibm-events-v1-conversion${RESET_TEXT}"
+    else
+        printf '%b\n' "  ${RED_TEXT}Missing:${RESET_TEXT} ClusterRoleBinding ${BOLD_TEXT}ibm-events-v1-conversion${RESET_TEXT}"
+    fi
+    printf '\n'
+    printf '%b\n' "${YELLOW_TEXT}[ACTION REQUIRED]${RESET_TEXT} Ask your cluster administrator to perform the following steps:"
+    printf '\n'
+    printf '%b\n' "  Step 1. The RBAC manifest is located at:"
+    printf '%b\n' "          ${BOLD_TEXT}${IBM_EVENTS_V1_CONVERSION_RBAC_FILE}${RESET_TEXT}"
+    printf '\n'
+    printf '%b\n' "  Step 2. Update the manifest by replacing ${BOLD_TEXT}<EO_NAMESPACE>${RESET_TEXT} with the Events Operator"
+    printf '%b\n' "          namespace (${BOLD_TEXT}${operator_namespace}${RESET_TEXT}) before applying it."
+    printf '%b\n' "          Run the following command to update the file in-place:"
+    printf '%b\n' "          ${BOLD_TEXT}sed -i 's/<EO_NAMESPACE>/${operator_namespace}/g' ${IBM_EVENTS_V1_CONVERSION_RBAC_FILE}${RESET_TEXT}"
+    printf '\n'
+    printf '%b\n' "  Step 3. As a ${BOLD_TEXT}cluster administrator${RESET_TEXT}, apply the updated manifest:"
+    printf '%b\n' "          ${BOLD_TEXT}${CLI_CMD} apply -f ${IBM_EVENTS_V1_CONVERSION_RBAC_FILE}${RESET_TEXT}"
+    printf '\n'
+    printf '%b\n' "  Step 4. Re-run this upgrade script once the RBAC has been applied."
+    printf '\n'
+    fail "Upgrade cannot proceed until the ibm-events-v1-conversion RBAC has been applied by a cluster administrator."
+    exit 1
+}
+
+
+# Ensure the ibm-cp4a-operator service account has permission to read ClusterRoles
+# (needed for prerequisite verification tasks such as ibm-events-v1-conversion ClusterRole check).
+# If the operator service account cannot read clusterroles and the current user has cluster-admin /
+# permission to create clusterrolebindings, automatically apply the reader ClusterRole and ClusterRoleBinding.
+function ensure_operator_clusterrole_rbac() {
+    local operator_namespace="$1"
+    if [[ -z "$operator_namespace" ]]; then
+        return 0
+    fi
+
+    # Only needed for non-OCP platforms (other / CNCF / Rancher)
+    if [[ "$PLATFORM_SELECTED" == "OCP" || "$PLATFORM_SELECTED" == "ROKS" ]]; then
+        return 0
+    fi
+
+    local can_get_cr
+    can_get_cr=$(${CLI_CMD} auth can-i get clusterroles --as="system:serviceaccount:${operator_namespace}:ibm-cp4a-operator" 2>/dev/null || true)
+    if [[ "$can_get_cr" == "yes" ]]; then
+        return 0
+    fi
+
+    info "ibm-cp4a-operator in '${operator_namespace}' lacks clusterrole read permission. Checking if current user can grant RBAC..."
+    local can_create_crb
+    can_create_crb=$(${CLI_CMD} auth can-i create clusterrolebindings 2>/dev/null || true)
+    if [[ "$can_create_crb" == "yes" ]]; then
+        info "Creating ClusterRole and ClusterRoleBinding for ibm-cp4a-operator in namespace '${operator_namespace}'..."
+        ${CLI_CMD} apply -f - <<EOF >/dev/null 2>&1
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ibm-events-v1-conversion-reader
+rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings"]
+    resourceNames: ["ibm-events-v1-conversion"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ibm-events-v1-conversion-reader-${operator_namespace}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ibm-events-v1-conversion-reader
+subjects:
+  - kind: ServiceAccount
+    name: ibm-cp4a-operator
+    namespace: ${operator_namespace}
+EOF
+        if [ $? -eq 0 ]; then
+            info "Successfully granted clusterrole read permission to system:serviceaccount:${operator_namespace}:ibm-cp4a-operator."
+        else
+            warning "Failed to apply ClusterRoleBinding for system:serviceaccount:${operator_namespace}:ibm-cp4a-operator."
+        fi
+    else
+        warning "Current user cannot create ClusterRoleBinding. If operator prerequisite check fails on ClusterRoles, ask a cluster administrator to apply descriptors/ibm-events-v1-conversion-rbac.yaml."
     fi
 }
 

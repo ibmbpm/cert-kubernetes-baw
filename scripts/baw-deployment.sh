@@ -8935,7 +8935,7 @@ function apply_pattern_cr(){
         
         # Add keytool_init_container to shared_configuration.images
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.shared_configuration.images.keytool_init_container.repository "preprod.icr.io/cp/cp4a/bai/dba-keytool-initcontainer"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.shared_configuration.images.keytool_init_container.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.shared_configuration.images.keytool_init_container.tag "26.0.0-IF005"
         
         # Configure bai_configuration section
         # Use CONTENT admin user for BAI
@@ -8949,21 +8949,21 @@ function apply_pattern_cr(){
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.install "true"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.parallelism "2"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "preprod.icr.io/cp/cp4a/bai/bai-bpmn"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF005"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.force_elasticsearch_timeseries "true"
         
         # ICM configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.install "true"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.bpmn.parallelism "2"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "preprod.icr.io/cp/cp4a/bai/bai-icm"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF005"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.icm.force_elasticsearch_timeseries "true"
         
         # Content configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.install "true"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.parallelism "2"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.repository "preprod.icr.io/cp/cp4a/bai/bai-flink"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.image.tag "26.0.0-IF005"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.content.force_elasticsearch_timeseries "true"
         
         
@@ -8971,33 +8971,33 @@ function apply_pattern_cr(){
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.install "true"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.parallelism "2"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.image.repository "preprod.icr.io/cp/cp4a/bai/bai-flink"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.navigator.image.tag "26.0.0-IF005"
         
         # Application setup configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.application_setup.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-application-setup"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.application_setup.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.application_setup.image.tag "26.0.0-IF005"
         
         # Setup configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.setup.image.repository "preprod.icr.io/cp/cp4a/bai/bai-setup"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.setup.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.setup.image.tag "26.0.0-IF005"
         
         # Management configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-management"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.image.tag "26.0.0-IF005"
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.backend.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-management-backend"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.backend.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.management.backend.image.tag "26.0.0-IF005"
         
         # Init image configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.init_image.image.repository "preprod.icr.io/cp/cp4a/bai/bai-init"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.init_image.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.init_image.image.tag "26.0.0-IF005"
         
         # Init image configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.keytool_init_container.image.repository "preprod.icr.io/cp/cp4a/bai/dba-keytool-initcontainer"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.keytool_init_container.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.keytool_init_container.image.tag "26.0.0-IF005"
         
         # Business Performance Center configuration
         ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.business_performance_center.image.repository "preprod.icr.io/cp/cp4a/bai/insights-engine-cockpit"
-        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.business_performance_center.image.tag "26.0.0-IF004"
+        ${YQ_CMD} w -i ${CP4A_PATTERN_FILE_TMP} spec.bai_configuration.business_performance_center.image.tag "26.0.0-IF005"
         
         success "BAI dev configuration added with staging images (preprod.icr.io)"
     fi
@@ -9786,6 +9786,7 @@ function cncf_install(){
   kubectl apply -f ${CUR_DIR}/../descriptors/service_account.yaml --validate=false
   kubectl apply -f ${CUR_DIR}/../descriptors/role.yaml --validate=false
   kubectl apply -f ${CUR_DIR}/../descriptors/role_binding.yaml --validate=false
+  ensure_operator_clusterrole_rbac "$CP4BA_SERVICES_NS"
   kubectl apply -f ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml --validate=false
 }
 
@@ -10395,6 +10396,22 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
     if [[ "${EXISTING_PATTERN_ARR[@]} " =~ "decisions" ]]; then
         create_odm_keystore_secret_for_upgrade "$CP4BA_SERVICES_NS" "$top_level_cr_details_location"
     fi
+
+    ############## Start - Check ibm-events-v1-conversion RBAC prerequisite ##############
+    # The Events Operator must be upgraded from v5.2.1 to v7.x when the deployment includes
+    # BAI, WfPS, or Kafka.  The CRD conversion job requires a ClusterRole and
+    # ClusterRoleBinding (ibm-events-v1-conversion) that can only be applied by a cluster
+    # administrator.  check_ibm_events_v1_conversion_rbac() verifies they exist and exits
+    # with instructions if they do not — it never attempts to apply them itself.
+    if [[ (" ${EXISTING_OPT_COMPONENT_ARR[@]} " =~ "bai") || \
+          (" ${EXISTING_OPT_COMPONENT_ARR[@]} " =~ "kafka") || \
+          (" ${EXISTING_OPT_COMPONENT_ARR[@]} " =~ "wfps_authoring") || \
+          (" ${EXISTING_PATTERN_ARR[@]} " =~ "workflow-process-service") || \
+          $bai_flag == "true" ]]; then
+        check_ibm_events_v1_conversion_rbac "$CP4BA_OPERATOR_NS"
+    fi
+    ensure_operator_clusterrole_rbac "$CP4BA_OPERATOR_NS"
+    ############## End - Check ibm-events-v1-conversion RBAC prerequisite ##############
 
     info "Starting to upgrade CP4BA operators and IBM Cloud Pak foundational services"
 
@@ -12351,6 +12368,7 @@ if [[ "$RUNTIME_MODE" == "upgradeDeploymentStatus" ]]; then
 
         # Get and display the upgrade status
         show_cp4ba_upgrade_status
+        show_events_operator_status "$CP4BA_OPERATOR_NS"
 
         # Display manual patch steps if needed
         # This gets displayed in case the patch by the operator does not work
