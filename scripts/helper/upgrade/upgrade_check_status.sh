@@ -872,10 +872,10 @@ function check_cp4ba_deployment_status(){
         kubectl get icp4acluster $cp4ba_cr_name -n ${project_name} --no-headers --ignore-not-found -o yaml > ${UPGRADE_STATUS_CP4BA_FILE}
     fi
 
-    content_cr_name=$(kubectl get content -n $project_name --no-headers --ignore-not-found | awk '{print $1}')
+    content_cr_name=$(kubectl get contents.icp4a.ibm.com -n $project_name --no-headers --ignore-not-found | awk '{print $1}')
     if [ ! -z "$content_cr_name" ]; then
-        content_cr_metaname=$(kubectl get content $content_cr_name -n $project_name --no-headers --ignore-not-found -o yaml | ${YQ_CMD} r - metadata.name)
-        kubectl get content $content_cr_name -n ${project_name} --no-headers --ignore-not-found -o yaml > ${UPGRADE_STATUS_CONTENT_FILE}
+        content_cr_metaname=$(kubectl get contents.icp4a.ibm.com $content_cr_name -n $project_name --no-headers --ignore-not-found -o yaml | ${YQ_CMD} r - metadata.name)
+        kubectl get contents.icp4a.ibm.com $content_cr_name -n ${project_name} --no-headers --ignore-not-found -o yaml > ${UPGRADE_STATUS_CONTENT_FILE}
     fi
 
     if [[ -z "${cp4ba_cr_name}" && -z "${content_cr_name}" ]]; then
@@ -891,7 +891,7 @@ function check_cp4ba_deployment_status(){
 
     if [[ ( ! -z "${content_cr_name}" ) || ( ! -z "${cp4ba_cr_name}" ) ]]; then
         if [[ ! -z "${content_cr_name}" ]]; then
-            owner_ref=$(kubectl get content $content_cr_name -n $project_name --no-headers --ignore-not-found -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
+            owner_ref=$(kubectl get contents.icp4a.ibm.com $content_cr_name -n $project_name --no-headers --ignore-not-found -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
             #################### FNCM #######################
             if [[ -z "${owner_ref}" ]]; then
                 #this variable is being used to check what the version of CP4BA was used before upgrade and is used later in a check if some alert message is to be printed

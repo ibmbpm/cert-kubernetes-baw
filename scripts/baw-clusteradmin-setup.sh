@@ -1030,6 +1030,7 @@ function prepare_install() {
     echo -n "Creating ibm-cp4a-operator role binding ..."
     ${CLI_CMD} apply -f ${ROLE_BINDING_FILE} -n ${project_name} --validate=false >> ${LOG_FILE}
         echo "Done!"
+    ensure_operator_clusterrole_rbac "${project_name}" >> ${LOG_FILE} 2>&1
         if [[ $NON_ADMIN == "false" && $user_name != "Cluster Admin" ]]; then
             if [[ "$PLATFORM_SELECTED" == "OCP" || "$PLATFORM_SELECTED" == "ROKS" ]]; then
             echo

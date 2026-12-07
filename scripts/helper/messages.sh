@@ -47,3 +47,29 @@ function displayEdbMigrationRetryMessage() {
   echo
   info " Migration state is tracked in ConfigMap: edb-cnpg-migration"
 }
+
+# Function to display the manual steps for StrimziPodset Update
+function displayManualStrimziPodsetPatchingMessage(){
+  local operator_namespace=$1
+  local services_namespace=$2
+
+  echo "=============================================================================================="
+  echo " ${YELLOW_TEXT}[IMPORTANT] Manual Steps to Patch Kafka StrimziPodSet Resource:${RESET_TEXT}"
+  echo "=============================================================================================="
+  echo
+  echo "1. Verify the Events Operator is running:"
+  echo "     ${CLI_CMD} get pods -n ${operator_namespace} | grep ibm-events-operator"
+  echo
+  echo "2. Check the StrimziPodSet exists:"
+  echo "     ${CLI_CMD} get strimzipodsets.core.ibmevents.ibm.com iaf-system-kafka -n ${services_namespace}"
+  echo
+  echo "3. Get the current kafka version annotation:"
+  echo "     KAFKA_VERSION=\$(${CLI_CMD} get strimzipodsets.core.ibmevents.ibm.com iaf-system-kafka -n ${services_namespace} -o jsonpath='{.metadata.annotations.strimzi\.io/kafka-version}')"
+  echo
+  echo "4. Apply the patch manually:"
+  echo "     ${CLI_CMD} patch strimzipodsets.core.ibmevents.ibm.com iaf-system-kafka -n ${services_namespace} --type=merge -p \"{\\\"metadata\\\":{\\\"annotations\\\":{\\\"strimzi.io/kafka-version\\\":null,\\\"ibmevents.ibm.com/kafka-version\\\":\\\"\$KAFKA_VERSION\\\"}}}\""
+  echo
+  echo "5. If there are issues with patching the iaf-system-kafka strimzipodset, you must reach out to the IBM CloudPak Foundation Services Team for further assistance."
+  echo
+  echo "================================================================================"
+}

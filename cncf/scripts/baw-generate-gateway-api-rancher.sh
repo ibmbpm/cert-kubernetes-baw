@@ -520,18 +520,18 @@ function patch_services_for_https_rancher() {
         echo ""
     fi
 
-    # Services and their HTTPS port index (0-based) that need appProtocol:https.
-    # Format: "namespace:service:port_index"
-    # ibm-nginx-svc is intentionally excluded: its port:443/targetPort:8443 asymmetry
-    # causes Traefik to already use the correct HTTPS endpoint path.
+    # Services and their HTTPS port numbers that need appProtocol:https.
+    # Format: "namespace:service:port_number"
+    # Using strategic merge patch on port numbers is completely robust and independent of port ordering.
     # common-web-ui is intentionally NOT patched here: the operator reconciles that Service
     # and resets appProtocol. A wrapper Service (NAMESPACE-common-web-ui-https) with
     # port:443/targetPort:3000 + appProtocol:https is created by the template instead.
     local all_services=(
-        "${baw_namespace}:platform-auth-service:0"
-        "${baw_namespace}:platform-identity-provider:0"
-        "${baw_namespace}:platform-identity-management:0"
-        "${licensing_namespace}:ibm-licensing-service-instance:0"
+        "${baw_namespace}:platform-auth-service:9443"
+        "${baw_namespace}:platform-identity-provider:4300"
+        "${baw_namespace}:platform-identity-management:4500"
+        "${baw_namespace}:ibm-nginx-svc:443"
+        "${licensing_namespace}:ibm-licensing-service-instance:8080"
     )
 
     # For OpenSearch wrapper: appProtocol is already set in the Service spec embedded
@@ -539,15 +539,13 @@ function patch_services_for_https_rancher() {
 
     for entry in "${all_services[@]}"; do
         local svc_ns="${entry%%:*}"; local rest="${entry#*:}"
-        local svc_name="${rest%%:*}"; local port_idx="${rest##*:}"
+        local svc_name="${rest%%:*}"; local port_num="${rest##*:}"
         if [[ "${DRY_RUN:-false}" == "true" ]]; then
-            echo "  Would patch: ${svc_ns}/${svc_name} ports[${port_idx}].appProtocol=https"
+            echo "  Would patch: ${svc_ns}/${svc_name} port ${port_num} → appProtocol=https"
         else
             if ${CLI_CMD} get svc "${svc_name}" -n "${svc_ns}" >/dev/null 2>&1; then
-                ${CLI_CMD} patch svc "${svc_name}" -n "${svc_ns}" --type=json \
-                    -p="[{\"op\":\"add\",\"path\":\"/spec/ports/${port_idx}/appProtocol\",\"value\":\"https\"}]" \
-                    2>/dev/null || true
-                success "Patched ${svc_ns}/${svc_name} → appProtocol:https"
+                ${CLI_CMD} patch svc "${svc_name}" -n "${svc_ns}" --patch "{\"spec\":{\"ports\":[{\"port\":${port_num},\"appProtocol\":\"https\"}]}}" 2>/dev/null || true
+                success "Patched ${svc_ns}/${svc_name} port ${port_num} → appProtocol:https"
             else
                 warning "Service ${svc_ns}/${svc_name} not found — skipping."
             fi

@@ -9491,6 +9491,7 @@ function cncf_install(){
   kubectl apply -f ${CUR_DIR}/../descriptors/service_account.yaml --validate=false
   kubectl apply -f ${CUR_DIR}/../descriptors/role.yaml --validate=false
   kubectl apply -f ${CUR_DIR}/../descriptors/role_binding.yaml --validate=false
+  ensure_operator_clusterrole_rbac "$CP4BA_SERVICES_NS"
   kubectl apply -f ${UPGRADE_DEPLOYMENT_FOLDER}/upgradeOperator.yaml --validate=false
 }
 
@@ -9976,11 +9977,11 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
 
     ${CLI_CMD} get crd |grep contents.icp4a.ibm.com >/dev/null 2>&1
     if [ $? -eq 0 ]; then
-        content_cr_name=$(${CLI_CMD} get content -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
+        content_cr_name=$(${CLI_CMD} get contents.icp4a.ibm.com -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
         if [ ! -z $content_cr_name ]; then
-            cr_type="content"
-            cp4ba_cr_metaname=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
-            owner_ref=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
+            cr_type="contents.icp4a.ibm.com"
+            cp4ba_cr_metaname=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
+            owner_ref=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
             if [[ ${owner_ref} == "ICP4ACluster" ]]; then
                 echo
             else
@@ -10092,6 +10093,22 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
         patch_elasticsearch_cr "$CP4BA_SERVICES_NS"
     fi
 
+    ############## Start - Check ibm-events-v1-conversion RBAC prerequisite ##############
+    # The Events Operator must be upgraded from v5.2.1 to v7.x when the deployment includes
+    # BAI, WfPS, or Kafka.  The CRD conversion job requires a ClusterRole and
+    # ClusterRoleBinding (ibm-events-v1-conversion) that can only be applied by a cluster
+    # administrator.  check_ibm_events_v1_conversion_rbac() verifies they exist and exits
+    # with instructions if they do not — it never attempts to apply them itself.
+    if [[ (" ${EXISTING_OPT_COMPONENT_ARR[@]} " =~ "bai") || \
+          (" ${EXISTING_OPT_COMPONENT_ARR[@]} " =~ "kafka") || \
+          (" ${EXISTING_OPT_COMPONENT_ARR[@]} " =~ "wfps_authoring") || \
+          (" ${EXISTING_PATTERN_ARR[@]} " =~ "workflow-process-service") || \
+          $bai_flag == "true" ]]; then
+        check_ibm_events_v1_conversion_rbac "$CP4BA_OPERATOR_NS"
+    fi
+    ensure_operator_clusterrole_rbac "$CP4BA_OPERATOR_NS"
+    ############## End - Check ibm-events-v1-conversion RBAC prerequisite ##############
+
     info "Starting to upgrade CP4BA operators and IBM Cloud Pak foundational services"
 
     ############## Start - Check CP4BA operator is already upgrade and how to rerun upgradeOperator ##############
@@ -10165,13 +10182,13 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
     # Create ibm-cp4ba-content-shared-info configMap if not exist
     ${CLI_CMD} get crd |grep contents.icp4a.ibm.com >/dev/null 2>&1
     if [ $? -eq 0 ]; then
-        content_cr_name=$(${CLI_CMD} get content -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
+        content_cr_name=$(${CLI_CMD} get contents.icp4a.ibm.com -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
         if [ ! -z $content_cr_name ]; then
-            cr_metaname=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
-            owner_ref=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
+            cr_metaname=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
+            owner_ref=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
             if [[ ${owner_ref} != "ICP4ACluster" ]]; then
-                cr_version=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - spec.appVersion)
-                cr_uid=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.uid)
+                cr_version=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - spec.appVersion)
+                cr_uid=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.uid)
                 if [[ -z $ibm_cp4ba_content_shared_info_cm ]]; then
                     info "ibm-cp4ba-content-shared-info configMap not found, creating it now."
                     create_ibm_cp4ba_content_shared_info_cm_yaml
@@ -10203,7 +10220,7 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
     ############## Start - Check existing icp4acluster/content cr or not ##############
     PLATFORM_SELECTED=$(eval echo $(${CLI_CMD} get icp4acluster $(${CLI_CMD} get icp4acluster --no-headers --ignore-not-found -n $CP4BA_SERVICES_NS | grep NAME -v | awk '{print $1}') --no-headers --ignore-not-found -n $CP4BA_SERVICES_NS -o yaml | grep sc_deployment_platform | tail -1 | cut -d ':' -f 2))
     if [[ -z $PLATFORM_SELECTED ]]; then
-        PLATFORM_SELECTED=$(eval echo $(${CLI_CMD} get content $(${CLI_CMD} get content --no-headers --ignore-not-found -n $CP4BA_SERVICES_NS | grep NAME -v | awk '{print $1}') --no-headers --ignore-not-found -n $CP4BA_SERVICES_NS -o yaml | grep sc_deployment_platform | tail -1 | cut -d ':' -f 2))
+        PLATFORM_SELECTED=$(eval echo $(${CLI_CMD} get contents.icp4a.ibm.com $(${CLI_CMD} get contents.icp4a.ibm.com --no-headers --ignore-not-found -n $CP4BA_SERVICES_NS | grep NAME -v | awk '{print $1}') --no-headers --ignore-not-found -n $CP4BA_SERVICES_NS -o yaml | grep sc_deployment_platform | tail -1 | cut -d ':' -f 2))
         if [[ -z $PLATFORM_SELECTED ]]; then
             fail "No custom resource for CP4BA found in the project \"$CP4BA_SERVICES_NS\", exiting"
             exit 1
@@ -10291,17 +10308,17 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
     # Retrieve existing Content CR
     ${CLI_CMD} get crd |grep contents.icp4a.ibm.com >/dev/null 2>&1
     if [ $? -eq 0 ]; then
-        content_cr_name=$(${CLI_CMD} get content -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
+        content_cr_name=$(${CLI_CMD} get contents.icp4a.ibm.com -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
         if [ ! -z $content_cr_name ]; then
-            cr_metaname=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
-            owner_ref=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
+            cr_metaname=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
+            owner_ref=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
 
             if [[ ${owner_ref} != "ICP4ACluster" ]]; then
                 CONTENT_CR_EXIST="Yes"
-                css_flag=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - spec.content_optional_components.css)
+                css_flag=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - spec.content_optional_components.css)
                 css_flag=$(echo $css_flag | tr '[:upper:]' '[:lower:]')
                 # Check fncm_secret_name for default ibm-fncm-secret
-                fncm_secret_name_val=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - spec.ecm_configuration.fncm_secret_name)
+                fncm_secret_name_val=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - spec.ecm_configuration.fncm_secret_name)
                 if [[ ! -z $fncm_secret_name_val ]]; then
                     CP4BA_IBM_FNCM_SECRET_NAME=$fncm_secret_name_val
                 fi
@@ -10394,12 +10411,12 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
                 # Retrieve existing Content CR for Create BAI save points
                 ${CLI_CMD} get crd |grep contents.icp4a.ibm.com >/dev/null 2>&1
                 if [ $? -eq 0 ]; then
-                    content_cr_name=$(${CLI_CMD} get content -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
+                    content_cr_name=$(${CLI_CMD} get contents.icp4a.ibm.com -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
                     if [ ! -z $content_cr_name ]; then
                         info "Retrieving existing CP4BA Content (Kind: content.icp4a.ibm.com) Custom Resource"
-                        cr_type="content"
-                        cr_metaname=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
-                        owner_ref=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
+                        cr_type="contents.icp4a.ibm.com"
+                        cr_metaname=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
+                        owner_ref=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
 
                         if [[ ${owner_ref} != "ICP4ACluster" ]]; then
                             ${CLI_CMD} get $cr_type $content_cr_name -n $CP4BA_SERVICES_NS -o yaml > ${UPGRADE_DEPLOYMENT_CONTENT_CR_TMP}
@@ -10664,12 +10681,12 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
             # Retrieve existing Content CR for Create BAI save points
             ${CLI_CMD} get crd |grep contents.icp4a.ibm.com >/dev/null 2>&1
             if [ $? -eq 0 ]; then
-                content_cr_name=$(${CLI_CMD} get content -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
+                content_cr_name=$(${CLI_CMD} get contents.icp4a.ibm.com -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
                 if [ ! -z $content_cr_name ]; then
                     info "Retrieving existing CP4BA Content (Kind: content.icp4a.ibm.com) Custom Resource"
-                    cr_type="content"
-                    cr_metaname=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
-                    owner_ref=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
+                    cr_type="contents.icp4a.ibm.com"
+                    cr_metaname=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
+                    owner_ref=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
                     if [[ ${owner_ref} == "ICP4ACluster" ]]; then
                         echo
                     else
@@ -11670,7 +11687,7 @@ if [ "$RUNTIME_MODE" == "upgradeOperator" ]; then
                 cp4ba_cr_name=$(${CLI_CMD} get icp4acluster -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
 
                 if [[ -z $cp4ba_cr_name ]]; then
-                    cp4ba_cr_name=$(${CLI_CMD} get content -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
+                    cp4ba_cr_name=$(${CLI_CMD} get contents.icp4a.ibm.com -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
                     cr_type="contents.icp4a.ibm.com"
                 else
                     cr_type="icp4aclusters.icp4a.ibm.com"
@@ -12445,12 +12462,12 @@ if [ "$RUNTIME_MODE" == "upgradeOperatorStatus" ]; then
     #Check if the CRD for 'contents.icp4a.ibm.com' exists, this is to manage and interact with content CR
     ${CLI_CMD} get crd |grep contents.icp4a.ibm.com >/dev/null 2>&1
     if [ $? -eq 0 ]; then
-        content_cr_name=$(${CLI_CMD} get content -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
+        content_cr_name=$(${CLI_CMD} get contents.icp4a.ibm.com -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
         #Check if a content CR name was successfully retrieved, this is to ensure that we only proceed if a content CR exists in the namespace.
         if [ ! -z $content_cr_name ]; then
-            cr_type="content"
-            cp4ba_cr_metaname=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
-            owner_ref=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
+            cr_type="contents.icp4a.ibm.com"
+            cp4ba_cr_metaname=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
+            owner_ref=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
             if [[ ${owner_ref} == "ICP4ACluster" ]]; then
                 echo
             else
@@ -12631,15 +12648,15 @@ if [ "$RUNTIME_MODE" == "upgradeDeployment" ]; then
     ${CLI_CMD} get crd |grep contents.icp4a.ibm.com >/dev/null 2>&1
     if [ $? -eq 0 ]; then
         # Get the name of the 'content' custom resource in the namespace, to check specific 'content' resource that we need
-        content_cr_name=$(${CLI_CMD} get content -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
+        content_cr_name=$(${CLI_CMD} get contents.icp4a.ibm.com -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
         if [ ! -z $content_cr_name ]; then
             # info "Retrieving existing CP4BA Content (Kind: content.icp4a.ibm.com) Custom Resource"
-            cr_type="content"
-            cr_metaname=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
-            owner_ref=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
+            cr_type="contents.icp4a.ibm.com"
+            cr_metaname=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
+            owner_ref=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
             if [[ ${owner_ref} != "ICP4ACluster" ]]; then
                 # Get the application version from the custom resource specification, to check if the cr version is up-to-date or need an upgrade.
-                cr_version=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - spec.appVersion)
+                cr_version=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - spec.appVersion)
                 if [[ $cr_version == "${CP4BA_RELEASE_BASE}" ]]; then
                     warning "The release version of content custom resource \"$content_cr_name\" is already \"$cr_version\". "
                     printf "\n"
@@ -12979,12 +12996,12 @@ if [[ "$RUNTIME_MODE" == "upgradeDeploymentStatus" ]]; then
 
     ${CLI_CMD} get crd | grep contents.icp4a.ibm.com >/dev/null 2>&1
     if [ $? -eq 0 ]; then
-        content_cr_name=$(${CLI_CMD} get content -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
+        content_cr_name=$(${CLI_CMD} get contents.icp4a.ibm.com -n $CP4BA_SERVICES_NS --no-headers --ignore-not-found | awk '{print $1}')
         if [[ ! -z $content_cr_name ]]; then
             # info "Retrieving existing CP4BA Content (Kind: content.icp4a.ibm.com) Custom Resource"
-            cr_type="content"
-            cr_metaname=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
-            owner_ref=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
+            cr_type="contents.icp4a.ibm.com"
+            cr_metaname=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.name)
+            owner_ref=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
             if [[ "$owner_ref" != "ICP4ACluster" ]]; then
                 CONTENT_CR_EXIST="Yes"
                 info "Scaling up \"IBM CP4BA FileNet Content Manager\" operator"
@@ -13002,7 +13019,7 @@ if [[ "$RUNTIME_MODE" == "upgradeDeploymentStatus" ]]; then
                 else
                     fail "Failed to scale up \"IBM CP4BA Foundation\" operator"
                 fi
-                cr_version=$(${CLI_CMD} get content $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - spec.appVersion)
+                cr_version=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $CP4BA_SERVICES_NS -o yaml | ${YQ_CMD} r - spec.appVersion)
                 if [[ $cr_version != "${CP4BA_RELEASE_BASE}" ]]; then
                     fail "The release version: \"$cr_version\" in content custom resource \"$content_cr_name\" is incorrect. Apply the new version of the CR first."
                     exit 1
@@ -13095,6 +13112,11 @@ if [[ "$RUNTIME_MODE" == "upgradeDeploymentStatus" ]]; then
         maxRetry=360
         # The control variable used to detect if the strimzi patch function has to be executed.
         strimzi_patched=false
+        # The control variable used to display manual steps to patch the strimzipodset. It is only set to true if the automatic patch times out.
+        DISPLAY_MANUAL_PATCH_STEPS=false
+        strimzi_patch_retry=0
+        # 10 minutes = 600 seconds / 30 seconds interval = 20 attempts
+        strimzi_patch_max_retry=20
         for ((retry=0;retry<=${maxRetry};retry++)); do
             # As workaround for https://github.ibm.com/IBMPrivateCloud/roadmap/issues/64207
             # update secret postgresql-operator-controller-manager-config in <cp4ba> namespace and/or ibm-common-services namespace and add this annotation ibm-bts/skip-updates: "true"
@@ -13225,8 +13247,23 @@ if [[ "$RUNTIME_MODE" == "upgradeDeploymentStatus" ]]; then
         # To handle that , this function is being called twice, and the second call only occurs if the strimzi pods have not yet been patched
         if [[ $strimzi_patched == "false" ]]; then
             patch_strimzi_podset $cp4ba_operators_namespace $cp4ba_services_namespace
+            if [[ $strimzi_patched == "true" ]]; then
+                DISPLAY_MANUAL_PATCH_STEPS=false
+            else
+                strimzi_patch_retry=$((strimzi_patch_retry + 1))
+                if [[ $strimzi_patch_retry -ge $strimzi_patch_max_retry ]]; then
+                    # Stop retrying after 10 minutes and show the manual steps
+                    strimzi_patched=true
+                    DISPLAY_MANUAL_PATCH_STEPS=true
+                fi
+            fi
         fi
-        printf '%s\n' "$(clear; show_cp4ba_upgrade_status)"
+        printf '%s\n' "$(clear; show_cp4ba_upgrade_status; show_events_operator_status "$cp4ba_operators_namespace")"
+        # Display manual patch steps if the automatic patch by the script did not work
+        if [[ "$DISPLAY_MANUAL_PATCH_STEPS" == "true" ]]; then
+            displayManualStrimziPodsetPatchingMessage "$cp4ba_operators_namespace" "$cp4ba_services_namespace"
+            echo ""
+        fi
         sleep 30
     done
 fi
@@ -13314,12 +13351,12 @@ if [ "$RUNTIME_MODE" == "upgradePostconfig" ]; then
     fi
 
     # # Retrieve existing Content CR for remove route cp-console-iam-provider/cp-console-iam-idmgmt
-    # content_cr_name=$(${CLI_CMD} get content -n $project_name --no-headers --ignore-not-found | awk '{print $1}')
+    # content_cr_name=$(${CLI_CMD} get contents.icp4a.ibm.com -n $project_name --no-headers --ignore-not-found | awk '{print $1}')
     # if [ ! -z $content_cr_name ]; then
     #     info "Retrieving existing CP4BA Content (Kind: content.icp4a.ibm.com) Custom Resource"
-    #     cr_type="content"
-    #     cr_metaname=$(${CLI_CMD} get content $content_cr_name -n $project_name -o yaml | ${YQ_CMD} r - metadata.name)
-    #     owner_ref=$(${CLI_CMD} get content $content_cr_name -n $project_name -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
+    #     cr_type="contents.icp4a.ibm.com"
+    #     cr_metaname=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $project_name -o yaml | ${YQ_CMD} r - metadata.name)
+    #     owner_ref=$(${CLI_CMD} get contents.icp4a.ibm.com $content_cr_name -n $project_name -o yaml | ${YQ_CMD} r - metadata.ownerReferences.[0].kind)
     #     if [[ ${owner_ref} != "ICP4ACluster" ]]; then
     #         iam_idprovider=$(${CLI_CMD} get route -n $project_name -o 'custom-columns=NAME:.metadata.name' --no-headers --ignore-not-found | grep cp-console-iam-provider)
     #         iam_idmgmt=$(${CLI_CMD} get route -n $project_name -o 'custom-columns=NAME:.metadata.name' --no-headers --ignore-not-found | grep cp-console-iam-idmgmt)
